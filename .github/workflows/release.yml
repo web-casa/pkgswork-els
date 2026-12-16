@@ -39,9 +39,8 @@ env:
   SYFT_VERSION: "1.57.2"
   SYFT_SHA256_AMD64: "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b"
   SYFT_SHA256_ARM64: "8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6"
-  # Temporary public bootstrap digest for PHP cross-container TLS 1.3 QA until
-  # ghcr.io/web-casa/mysql-compat is published from web-casa/pkgswork-els release.yml
-  PINNED_MYSQL_QA_IMAGE: "ghcr.io/open-els/mysql-compat@sha256:9694d1d640ae1e5ca360f46f2b5f9f9ac87b5ab9f43cf77434996d8845ee529d"
+  # Digest-pinned MySQL 8.0 image used by PHP cross-container TLS 1.3 QA (mysql-8.0.46-ubuntu24.04.6-r2)
+  PINNED_MYSQL_QA_IMAGE: "ghcr.io/web-casa/mysql-compat@sha256:341ab4a28fec5a9243f83d80a65c19cbb121115466e03b0d8ce90b07b092edcc"
 
 jobs:
   plan:

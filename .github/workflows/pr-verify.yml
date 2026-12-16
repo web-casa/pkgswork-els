@@ -437,9 +437,8 @@ jobs:
           SERIES: ${{ matrix.series }}
           OPENELS_PHP_SERIES: ${{ matrix.series }}
           OPENELS_PHP_VARIANTS: cli,fpm,apache
-          # Temporary public bootstrap digest (Phase 1A verified mysql-compat:8.0) until
-          # ghcr.io/web-casa/mysql-compat is published from web-casa/pkgswork-els release.yml
-          OPENELS_MYSQL80_IMAGE: "ghcr.io/open-els/mysql-compat@sha256:9694d1d640ae1e5ca360f46f2b5f9f9ac87b5ab9f43cf77434996d8845ee529d"
+          # Pinned by immutable multi-arch digest (verified ghcr.io/web-casa/mysql-compat:8.0.46-ubuntu24.04.6-r2)
+          OPENELS_MYSQL80_IMAGE: "ghcr.io/web-casa/mysql-compat@sha256:341ab4a28fec5a9243f83d80a65c19cbb121115466e03b0d8ce90b07b092edcc"
         run: |
           set -eux
           KEY="${SERIES/./_}"

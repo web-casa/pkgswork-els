@@ -244,12 +244,20 @@ def test_g2_password_modes_random_empty_onetime(
         ]
     )
     _wait_mysql_ready(c_ot, "TempPass#1", via_socket=True)
-    # Remote/TCP root login must be rejected because MYSQL_ONETIME_PASSWORD expired 'root'@'%'
-    remote_try = run_cmd(
-        ["docker", "exec", c_ot, "mysql", "-h", "127.0.0.1", "-uroot", "-pTempPass#1", "-e", "SELECT 1;"],
-        check=False,
-    )
-    assert remote_try.returncode != 0
+    # Remote/TCP root login must be rejected because MYSQL_ONETIME_PASSWORD expired 'root'@'%'.
+    # Poll past transient ERROR 2003 while the temporary --skip-networking init mysqld restarts into TCP mode.
+    remote_try = None
+    ot_deadline = time.monotonic() + 45
+    while time.monotonic() < ot_deadline:
+        remote_try = run_cmd(
+            ["docker", "exec", c_ot, "mysql", "-h", "127.0.0.1", "-uroot", "-pTempPass#1", "-e", "SELECT 1;"],
+            check=False,
+        )
+        combined_ot = (remote_try.stdout + remote_try.stderr).lower()
+        if "error 2003" not in combined_ot and "can't connect to mysql server" not in combined_ot:
+            break
+        time.sleep(1.0)
+    assert remote_try is not None and remote_try.returncode != 0
     assert "expired" in (remote_try.stdout + remote_try.stderr).lower()
     expired = _mysql_query(
         c_ot,
