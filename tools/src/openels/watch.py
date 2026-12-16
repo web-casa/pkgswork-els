@@ -56,6 +56,7 @@ from openels.models import (
 )
 from openels.rpm_utils import (
     RPM_MODULE_REL_RE,
+    _safe_xml_fromstring,
     compare_rpm_evr,
     decompress_bounded,
     extract_rpm_upstream_version,
@@ -76,6 +77,7 @@ UBUNTU_VER_RE = re.compile(r"^(\d+\.\d+\.\d+)-\d+ubuntu\d+\.(\d+\.\d+)\.(\d+)$")
 RECIPE_REL_PATH_RE = re.compile(r"^recipes/[a-z0-9_-]+/\d+(?:\.\d+)?\.yaml$")
 ALLOWED_LAUNCHPAD_API_HOSTS = frozenset({"api.launchpad.net"})
 ALLOWED_UBUNTU_SECURITY_HOSTS = frozenset({"ubuntu.com", "www.ubuntu.com"})
+ALLOWED_UBUNTU_OVAL_HOSTS = frozenset({"security-metadata.canonical.com"})
 ALLOWED_GITHUB_API_HOSTS = frozenset({"api.github.com"})
 ALLOWED_GITHUB_RAW_HOSTS = frozenset({"raw.githubusercontent.com"})
 ALLOWED_DOCKERHUB_HOSTS = frozenset({"auth.docker.io", "registry-1.docker.io"})
@@ -626,6 +628,117 @@ def _parse_ubuntu_cve_release_status(
     return ("not-listed", "")
 
 
+UbuntuUsnOvalIndex = dict[tuple[str, str], list[tuple[tuple[str, ...], str, str]]]
+_UBUNTU_OVAL_OBJ_SRC_RE = re.compile(r"The '([a-z0-9][a-z0-9.+_-]*)' package binaries")
+
+
+def parse_ubuntu_usn_oval_xml(xml_bytes: bytes) -> UbuntuUsnOvalIndex:
+    """Parse Canonical static USN OVAL XML into (source_pkg, cve_id) -> [(usns, fixed_evr, priority)]."""
+    root = _safe_xml_fromstring(xml_bytes)
+    ns = {
+        "o": "http://oval.mitre.org/XMLSchema/oval-definitions-5",
+        "l": "http://oval.mitre.org/XMLSchema/oval-definitions-5#linux",
+    }
+
+    obj_source: dict[str, str] = {}
+    for obj in root.findall(".//l:dpkginfo_object", ns):
+        oid = obj.attrib.get("id", "").strip()
+        m = _UBUNTU_OVAL_OBJ_SRC_RE.search(obj.attrib.get("comment", ""))
+        if oid and m:
+            obj_source[oid] = m.group(1)
+
+    state_evr: dict[str, str] = {}
+    for st in root.findall(".//l:dpkginfo_state", ns):
+        sid = st.attrib.get("id", "").strip()
+        evr_el = st.find("l:evr", ns)
+        if (
+            sid
+            and evr_el is not None
+            and evr_el.attrib.get("operation") == "less than"
+            and evr_el.text
+        ):
+            evr_text = evr_el.text.strip()
+            if SAFE_PKG_VER_RE.match(evr_text):
+                state_evr[sid] = evr_text
+
+    test_info: dict[str, tuple[str, str]] = {}
+    for tst in root.findall(".//l:dpkginfo_test", ns):
+        tid = tst.attrib.get("id", "").strip()
+        oel = tst.find("l:object", ns)
+        sel = tst.find("l:state", ns)
+        if not tid or oel is None or sel is None:
+            continue
+        src = obj_source.get(oel.attrib.get("object_ref", "").strip())
+        evr = state_evr.get(sel.attrib.get("state_ref", "").strip())
+        if src and evr:
+            test_info[tid] = (src, evr)
+
+    index: UbuntuUsnOvalIndex = {}
+    for defn in root.findall(".//o:definition", ns):
+        if defn.attrib.get("class") != "patch":
+            continue
+        usns = tuple(
+            sorted(
+                {
+                    r.attrib["ref_id"].strip()
+                    for r in defn.findall("o:metadata/o:reference[@source='USN']", ns)
+                    if r.attrib.get("ref_id")
+                }
+            )
+        )
+        prio_by_cve: dict[str, str] = {}
+        for cel in defn.findall("o:metadata/o:advisory/o:cve", ns):
+            if cel.text:
+                cid = cel.text.strip()
+                if CVE_ID_RE.match(cid):
+                    prio_by_cve[cid] = (cel.attrib.get("priority") or "unknown").strip().lower()
+
+        cves = sorted(
+            {
+                r.attrib["ref_id"].strip()
+                for r in defn.findall("o:metadata/o:reference[@source='CVE']", ns)
+                if r.attrib.get("ref_id") and CVE_ID_RE.match(r.attrib["ref_id"].strip())
+            }
+            | set(prio_by_cve.keys())
+        )
+        if not cves:
+            continue
+
+        matched_pairs: set[tuple[str, str]] = set()
+        for crit in defn.findall(".//o:criterion", ns):
+            if str(crit.attrib.get("negate", "")).strip().lower() == "true":
+                continue
+            info = test_info.get(crit.attrib.get("test_ref", "").strip())
+            if info:
+                matched_pairs.add(info)
+
+        for src, evr in sorted(matched_pairs):
+            for cve in cves:
+                index.setdefault((src, cve), []).append((usns, evr, prio_by_cve.get(cve, "unknown")))
+
+    return index
+
+
+def _fetch_ubuntu_usn_oval_index(
+    public_client: httpx.Client,
+    series: str,
+    cache: dict[str, UbuntuUsnOvalIndex] | None = None,
+) -> UbuntuUsnOvalIndex:
+    if cache is not None and series in cache:
+        return cache[series]
+    oval_url = f"https://security-metadata.canonical.com/oval/com.ubuntu.{series}.usn.oval.xml.bz2"
+    resp = _get_with_retry(
+        public_client,
+        oval_url,
+        allowed_hosts=ALLOWED_UBUNTU_OVAL_HOSTS,
+    )
+    xml_bytes = decompress_bounded(resp.content, f"com.ubuntu.{series}.usn.oval.xml.bz2")
+    parsed = parse_ubuntu_usn_oval_xml(xml_bytes)
+    if cache is not None:
+        cache[series] = parsed
+    return parsed
+
+
 def watch_mysql_recipe(
     public_client: httpx.Client,
     recipe_rel_path: str,
@@ -633,6 +746,8 @@ def watch_mysql_recipe(
     cross_check_limit: int = 25,
     *,
     pinned_only: bool = False,
+    ubuntu_usn_oval_cache: dict[str, UbuntuUsnOvalIndex] | None = None,
+    use_usn_oval: bool = True,
 ) -> MysqlWatchResult:
     """Query Launchpad / Ubuntu changelogs / Ubuntu CVE API using an UNAUTHENTICATED client.
 
@@ -753,13 +868,54 @@ def watch_mysql_recipe(
     verified_fixed: list[str] = []
     not_affected: list[str] = []
     check_slice = cves if cross_check_limit <= 0 else cves[:cross_check_limit]
-    for cve in check_slice:
-        r = _get_with_retry(
-            public_client,
-            f"https://ubuntu.com/security/cves/{cve}.json",
-            allow_404=True,
-            allowed_hosts=ALLOWED_UBUNTU_SECURITY_HOSTS,
+
+    oval_index: UbuntuUsnOvalIndex | None = None
+    if use_usn_oval and check_slice:
+        oval_index = _fetch_ubuntu_usn_oval_index(
+            public_client, up.series, cache=ubuntu_usn_oval_cache
         )
+
+    for cve in check_slice:
+        oval_entries = oval_index.get((up.source_name, cve)) if oval_index is not None else None
+        if oval_entries:
+            # Evaluate every USN entry for (source_name, cve) using Debian version ordering
+            sorted_entries = sorted(
+                oval_entries,
+                key=cmp_to_key(lambda a, b: compare_deb_versions(a[1], b[1])),
+            )
+            matching_fixed = [
+                ent for ent in sorted_entries if compare_deb_versions(evaluated_version, ent[1]) >= 0
+            ]
+            chosen = matching_fixed[0] if matching_fixed else sorted_entries[0]
+            usns, fixed_ver, prio = chosen
+            is_fixed = bool(matching_fixed)
+            if is_fixed:
+                verified_fixed.append(cve)
+            all_usns = sorted({u for ent in sorted_entries for u in ent[0]})
+            cross_check[cve] = (
+                f"source=canonical_usn_oval release={up.series} evaluated_version={evaluated_version} "
+                f"release_status=released fixed_version={fixed_ver} "
+                f"verified_fixed={str(is_fixed).lower()} priority={prio} "
+                f"notices={','.join(all_usns[:3])}"
+            )
+            continue
+
+        # Fallback to per-CVE Ubuntu Security API ONLY for CVEs absent from static USN OVAL
+        try:
+            r = _get_with_retry(
+                public_client,
+                f"https://ubuntu.com/security/cves/{cve}.json",
+                retries=2 if oval_index is not None else 4,
+                allow_404=True,
+                allowed_hosts=ALLOWED_UBUNTU_SECURITY_HOSTS,
+            )
+        except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError) as exc:
+            if oval_index is not None:
+                # Fail closed: remain under_investigation rather than stalling release on degraded ubuntu.com
+                cross_check[cve] = f"ubuntu_api_unavailable ({type(exc).__name__})"
+                continue
+            raise
+
         if r.status_code == 200:
             cj = r.json()
             notices = [n.get("id") for n in cj.get("notices", []) if n.get("id")]
@@ -1347,9 +1503,10 @@ def run_watch(
     redis_results: list[DebianWatchResult] = []
     postgres_results: list[AlmalinuxWatchResult] = []
     ghsa_cache: dict[str, tuple[int, dict[str, object] | None]] = {}
+    ubuntu_usn_oval_cache: dict[str, UbuntuUsnOvalIndex] = {}
 
     # Strictly separate authenticated GitHub API client from unauthenticated public HTTP client
-    http_timeout = httpx.Timeout(connect=20.0, read=90.0, write=30.0, pool=30.0)
+    http_timeout = httpx.Timeout(connect=20.0, read=60.0, write=30.0, pool=30.0)
     with (
         httpx.Client(timeout=http_timeout, follow_redirects=False, headers=_github_headers()) as github_client,
         httpx.Client(timeout=http_timeout, follow_redirects=False, headers=_public_headers()) as public_client,
@@ -1364,6 +1521,7 @@ def run_watch(
                         recipe,
                         cross_check_limit=cross_check_limit,
                         pinned_only=pinned_only,
+                        ubuntu_usn_oval_cache=ubuntu_usn_oval_cache,
                     )
                 )
             elif isinstance(recipe, NginxRecipe) and target in ("all", "nginx"):
@@ -1374,6 +1532,7 @@ def run_watch(
                         recipe,
                         cross_check_limit=cross_check_limit,
                         pinned_only=pinned_only,
+                        ubuntu_usn_oval_cache=ubuntu_usn_oval_cache,
                     )
                 )
             elif isinstance(recipe, RedisRecipe) and target in ("all", "redis"):

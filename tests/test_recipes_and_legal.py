@@ -78,6 +78,7 @@ from openels.watch import (
     format_debian_immutable_tag,
     format_mysql_immutable_tag,
     parse_debian_sources_stanza,
+    parse_ubuntu_usn_oval_xml,
     watch_almalinux_recipe,
     watch_mysql_recipe,
 )
@@ -820,7 +821,12 @@ def test_mysql_eol_baseline_exact_header_avoids_version_prefix_collision(repo_ro
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     res = watch_mysql_recipe(
-        client, "recipes/mysql/8.0.yaml", recipe, cross_check_limit=10, pinned_only=True
+        client,
+        "recipes/mysql/8.0.yaml",
+        recipe,
+        cross_check_limit=10,
+        pinned_only=True,
+        use_usn_oval=False,
     )
     assert res.evaluated_version == recipe.upstream.package_version
     assert res.post_eol_cves == ["CVE-2026-88888"]
@@ -2003,3 +2009,93 @@ def test_stage2b1_pi_review_hardening_gpg_decompress_dockerfile_and_srpm_archive
             app_release_tag="postgres-13.23-11.el9_9-r1",
             existing_base_index=tampered_bundled,
         )
+
+
+def test_ubuntu_usn_oval_bulk_cross_check_bz2_bounds_and_xxe_guard(repo_root: Path) -> None:
+    import bz2
+
+    # 1. Bounded bz2 decompression enforces size cap and detects truncated streams
+    payload_bz2 = bz2.compress(b"C" * 2048)
+    assert decompress_bounded(payload_bz2, "com.ubuntu.noble.usn.oval.xml.bz2", max_bytes=2048) == b"C" * 2048
+    with pytest.raises(ValueError, match="exceeds limit"):
+        decompress_bounded(payload_bz2, "com.ubuntu.noble.usn.oval.xml.bz2", max_bytes=1024)
+    with pytest.raises(ValueError, match="truncated|exceeds limit"):
+        decompress_bounded(payload_bz2[:-6], "com.ubuntu.noble.usn.oval.xml.bz2", max_bytes=4096)
+
+    # 2. XXE DOCTYPE rejection
+    with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
+        parse_ubuntu_usn_oval_xml(b"<?xml version='1.0'?><!DOCTYPE foo><root/>")
+
+    # 3. USN OVAL bulk cross-check resolves CVEs without touching slow ubuntu.com per-CVE API
+    fake_usn_oval = b"""<?xml version="1.0" encoding="UTF-8"?>
+<oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5"
+                  xmlns:linux="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
+  <definitions>
+    <definition id="oval:com.ubuntu.noble:def:953210000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9532-1 -- MySQL vulnerabilities</title>
+        <reference source="USN" ref_id="USN-9532-1" />
+        <reference source="CVE" ref_id="CVE-2026-88888" />
+        <advisory><cve priority="high">CVE-2026-88888</cve></advisory>
+      </metadata>
+      <criteria>
+        <criterion test_ref="oval:t:fixed" />
+        <criterion test_ref="oval:t:neg" negate="true" />
+      </criteria>
+    </definition>
+  </definitions>
+  <tests>
+    <linux:dpkginfo_test id="oval:t:fixed">
+      <linux:object object_ref="oval:o:mysql" />
+      <linux:state state_ref="oval:s:fixed" />
+    </linux:dpkginfo_test>
+    <linux:dpkginfo_test id="oval:t:neg">
+      <linux:object object_ref="oval:o:mysql" />
+      <linux:state state_ref="oval:s:future" />
+    </linux:dpkginfo_test>
+  </tests>
+  <objects>
+    <linux:dpkginfo_object id="oval:o:mysql" comment="The 'mysql-8.0' package binaries" />
+  </objects>
+  <states>
+    <linux:dpkginfo_state id="oval:s:fixed">
+      <linux:evr operation="less than">8.0.46-0ubuntu0.24.04.6</linux:evr>
+    </linux:dpkginfo_state>
+    <linux:dpkginfo_state id="oval:s:future">
+      <linux:evr operation="less than">8.0.46-0ubuntu0.24.04.99</linux:evr>
+    </linux:dpkginfo_state>
+  </states>
+</oval_definitions>"""
+    fake_usn_oval_bz2 = bz2.compress(fake_usn_oval)
+
+    recipe = load_recipe(repo_root / "recipes/mysql/8.0.yaml")
+    assert isinstance(recipe, MysqlRecipe)
+    fake_changelog = (
+        "mysql-8.0 (8.0.46-0ubuntu0.24.04.6) noble-security; urgency=medium\n\n"
+        "  * SECURITY UPDATE: fix CVE-2026-88888\n\n"
+        " -- Ubuntu Security Team <security@ubuntu.com>  Mon, 15 Dec 2026 12:00:00 +0000\n\n"
+        "mysql-8.0 (8.0.46-0ubuntu0.24.04.2) noble-security; urgency=medium\n\n"
+        "  * Pre-EOL baseline\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "changelogs.ubuntu.com":
+            return httpx.Response(200, text=fake_changelog)
+        if request.url.host == "security-metadata.canonical.com":
+            return httpx.Response(200, content=fake_usn_oval_bz2)
+        raise AssertionError(f"Should never call slow ubuntu.com when USN OVAL covers CVE: {request.url}")
+
+    oval_cache: dict = {}
+    with httpx.Client(transport=httpx.MockTransport(handler)) as c:
+        res = watch_mysql_recipe(
+            c,
+            "recipes/mysql/8.0.yaml",
+            recipe,
+            cross_check_limit=0,
+            pinned_only=True,
+            ubuntu_usn_oval_cache=oval_cache,
+        )
+    assert res.verified_fixed_cves == ["CVE-2026-88888"]
+    assert "source=canonical_usn_oval" in res.canonical_cve_cross_check["CVE-2026-88888"]
+    assert "USN-9532-1" in res.canonical_cve_cross_check["CVE-2026-88888"]
+    assert "noble" in oval_cache

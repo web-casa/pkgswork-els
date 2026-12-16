@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bz2
 import lzma
 import re
 import xml.etree.ElementTree as ET
@@ -78,6 +79,16 @@ def decompress_bounded(
         out = decomp_xz.decompress(data, max_length=max_bytes + 1)
         if len(out) > max_bytes or not decomp_xz.eof:
             raise ValueError(f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes")
+        return out
+    if href.endswith(".bz2"):
+        decomp_bz2 = bz2.BZ2Decompressor()
+        out = decomp_bz2.decompress(data, max_length=max_bytes + 1)
+        if len(out) > max_bytes:
+            raise ValueError(f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes")
+        if not decomp_bz2.eof:
+            raise ValueError(
+                f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes or is truncated"
+            )
         return out
     if href.endswith(".xml"):
         if len(data) > max_bytes:
