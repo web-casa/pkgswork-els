@@ -550,7 +550,7 @@ def _get_with_retry(
     url: str,
     *,
     params: dict[str, str] | None = None,
-    retries: int = 3,
+    retries: int = 4,
     allow_404: bool = False,
     allowed_hosts: frozenset[str] | None = None,
     max_redirects: int = MAX_SAFE_REDIRECTS,
@@ -1349,9 +1349,10 @@ def run_watch(
     ghsa_cache: dict[str, tuple[int, dict[str, object] | None]] = {}
 
     # Strictly separate authenticated GitHub API client from unauthenticated public HTTP client
+    http_timeout = httpx.Timeout(connect=20.0, read=90.0, write=30.0, pool=30.0)
     with (
-        httpx.Client(timeout=45.0, follow_redirects=False, headers=_github_headers()) as github_client,
-        httpx.Client(timeout=45.0, follow_redirects=False, headers=_public_headers()) as public_client,
+        httpx.Client(timeout=http_timeout, follow_redirects=False, headers=_github_headers()) as github_client,
+        httpx.Client(timeout=http_timeout, follow_redirects=False, headers=_public_headers()) as public_client,
     ):
         for recipe_path, recipe in load_all_recipes(repo_root):
             rel = recipe_path.relative_to(repo_root).as_posix()

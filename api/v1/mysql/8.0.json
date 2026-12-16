@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
+  "slug": "mysql-8.0",
   "product_type": "mysql",
   "series": "8.0",
   "recipe": "recipes/mysql/8.0.yaml",
-  "repository": "ghcr.io/open-els/mysql-compat",
+  "repository": "ghcr.io/web-casa/mysql-compat",
   "architectures": [
     "linux/amd64",
     "linux/arm64"

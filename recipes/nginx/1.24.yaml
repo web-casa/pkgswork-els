@@ -1,7 +1,7 @@
 schema_version: 1
 product_type: nginx
 series: "1.24"
-org: open-els
+org: web-casa
 image_repo: nginx-compat
 revision: 1
 architectures:

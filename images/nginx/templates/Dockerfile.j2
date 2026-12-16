@@ -12,8 +12,8 @@ ENV NGINX_VERSION="{{ recipe.upstream.upstream_base_version }}" \
 
 LABEL org.opencontainers.image.title="OpenELS Nginx {{ recipe.series }} Compat" \
       org.opencontainers.image.description="Independent community container image packaging Canonical Ubuntu 24.04 LTS security-maintained nginx {{ recipe.series }}. Not affiliated with or endorsed by F5, Inc., NGINX, or Canonical." \
-      org.opencontainers.image.url="https://openels.org" \
-      org.opencontainers.image.source="https://github.com/{{ recipe.org }}/openels" \
+      org.opencontainers.image.url="https://pkgs.work/els" \
+      org.opencontainers.image.source="https://github.com/{{ recipe.org }}/pkgswork-els" \
       org.opencontainers.image.version="{{ recipe.tags.immutable }}" \
       org.opencontainers.image.licenses="{{ recipe.licensing.primary_license }}" \
       org.openels.licensing.scope="primary-package; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; full-image GPL/LGPL manifest published in GitHub Releases" \

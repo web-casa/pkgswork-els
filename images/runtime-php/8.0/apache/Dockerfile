@@ -28,8 +28,8 @@ ENV APACHE_ENVVARS=$APACHE_CONFDIR/envvars
 
 LABEL org.opencontainers.image.title="OpenELS for PHP 8.0 (apache)" \
       org.opencontainers.image.description="Independent community security-patched build (OpenELS for PHP 8.0) from remicollet/php-src-security (PHP-8.0-security-backports), drop-in compatible with official 8.0-apache container interfaces. Not affiliated with or endorsed by The PHP Group." \
-      org.opencontainers.image.url="https://openels.org" \
-      org.opencontainers.image.source="https://github.com/open-els/openels" \
+      org.opencontainers.image.url="https://pkgs.work/els" \
+      org.opencontainers.image.source="https://github.com/web-casa/pkgswork-els" \
       org.opencontainers.image.version="8.0.30-sec20261204-apache-r2" \
       org.opencontainers.image.licenses="PHP-3.01" \
       org.openels.licensing.scope="primary-runtime; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; full-image GPL/LGPL manifest published in GitHub Releases" \

@@ -1,6 +1,6 @@
 WRITTEN OFFER FOR CORRESPONDING SOURCE CODE (GPLv2 Section 3(b) / LGPL)
 
-This container image is distributed by the OpenELS Project (https://github.com/open-els)
+This container image is distributed by Pkgs.Work ELS / OpenELS (https://github.com/web-casa/pkgswork-els)
 and contains free software licensed under the GNU General Public License (GPL)
 and GNU Lesser General Public License (LGPL), including distro system packages
 and (where applicable) MySQL Community Server and modified entrypoint scripts.
@@ -12,7 +12,7 @@ components distributed in this image, free of charge via HTTPS download (or at
 cost of physically performing source distribution):
 
   1. Release Archives & Primary Sources:
-     https://github.com/open-els/openels/releases
+     https://github.com/web-casa/pkgswork-els/releases
 
   2. Full-Image GPL/LGPL Package Manifest:
      See gpl-source-manifest.json attached to the matching GitHub Release,
@@ -20,5 +20,5 @@ cost of physically performing source distribution):
 
   3. Direct Source Request:
      Open an issue labeled "gpl-source-request" at
-     https://github.com/open-els/openels/issues referencing this image's
+     https://github.com/web-casa/pkgswork-els/issues referencing this image's
      @sha256 digest.

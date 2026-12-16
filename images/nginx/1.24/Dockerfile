@@ -12,8 +12,8 @@ ENV NGINX_VERSION="1.24.0" \
 
 LABEL org.opencontainers.image.title="OpenELS Nginx 1.24 Compat" \
       org.opencontainers.image.description="Independent community container image packaging Canonical Ubuntu 24.04 LTS security-maintained nginx 1.24. Not affiliated with or endorsed by F5, Inc., NGINX, or Canonical." \
-      org.opencontainers.image.url="https://openels.org" \
-      org.opencontainers.image.source="https://github.com/open-els/openels" \
+      org.opencontainers.image.url="https://pkgs.work/els" \
+      org.opencontainers.image.source="https://github.com/web-casa/pkgswork-els" \
       org.opencontainers.image.version="1.24.0-2ubuntu7.23-r1" \
       org.opencontainers.image.licenses="BSD-2-Clause" \
       org.openels.licensing.scope="primary-package; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; full-image GPL/LGPL manifest published in GitHub Releases" \

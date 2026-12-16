@@ -12,8 +12,8 @@ ENV REDIS_VERSION="7.0.15" \
 
 LABEL org.opencontainers.image.title="OpenELS Redis 7.0 Compat" \
       org.opencontainers.image.description="Independent community container image packaging Debian 12 LTS security-maintained BSD-3-Clause redis 7.0. Not affiliated with or endorsed by Redis Ltd. or the Debian Project." \
-      org.opencontainers.image.url="https://openels.org" \
-      org.opencontainers.image.source="https://github.com/open-els/openels" \
+      org.opencontainers.image.url="https://pkgs.work/els" \
+      org.opencontainers.image.source="https://github.com/web-casa/pkgswork-els" \
       org.opencontainers.image.version="7.0.15-deb12u10-r2" \
       org.opencontainers.image.licenses="BSD-3-Clause" \
       org.openels.licensing.scope="primary-package; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; full-image GPL/LGPL manifest published in GitHub Releases" \

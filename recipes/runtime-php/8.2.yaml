@@ -1,7 +1,7 @@
 schema_version: 1
 product_type: runtime-php
 series: "8.2"
-org: open-els
+org: web-casa
 # PHP License 3.01 Clause 4 compliant repository name following the explicit
 # "Foo for PHP" allowlist ("saying 'Foo for PHP' instead of calling it 'PHP Foo' or 'phpfoo'").
 image_repo: els-for-php

@@ -88,7 +88,7 @@ def merge_custom_spdx(
             "name": recipe.image_repo,
             "SPDXID": spdx_id,
             "versionInfo": f"{recipe.upstream.upstream_base_version}+{recipe.upstream.patch_level}",
-            "supplier": "Organization: OpenELS (https://openels.org)",
+            "supplier": "Organization: Pkgs.Work ELS / OpenELS (https://pkgs.work/els)",
             "downloadLocation": f"git+{recipe.upstream.repository}.git@{recipe.upstream.commit}",
             "filesAnalyzed": False,
             "licenseConcluded": recipe.licensing.primary_license,
@@ -135,7 +135,7 @@ def merge_custom_spdx(
                 {
                     "annotationDate": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "annotationType": "OTHER",
-                    "annotator": "Organization: OpenELS (https://openels.org)",
+                    "annotator": "Organization: Pkgs.Work ELS / OpenELS (https://pkgs.work/els)",
                     "comment": comment,
                 }
             )
@@ -153,7 +153,7 @@ def merge_custom_spdx(
                 {
                     "annotationDate": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "annotationType": "OTHER",
-                    "annotator": "Organization: OpenELS (https://openels.org)",
+                    "annotator": "Organization: Pkgs.Work ELS / OpenELS (https://pkgs.work/els)",
                     "comment": comment,
                 }
             )
@@ -296,8 +296,8 @@ def generate_openvex(
 
     return {
         "@context": "https://openvex.dev/ns/v0.2.0",
-        "@id": f"https://openels.org/vex/{recipe.image_repo}/{doc_tag}/{short_digest}",
-        "author": "OpenELS Security Team (https://openels.org)",
+        "@id": f"https://pkgs.work/els/vex/{recipe.image_repo}/{doc_tag}/{short_digest}",
+        "author": "Pkgs.Work ELS / OpenELS Security Team (https://pkgs.work/els)",
         "timestamp": now_iso,
         "version": doc_version,
         "tooling": "openels-tools/0.2.0",
@@ -474,7 +474,7 @@ def build_gpl_source_manifest(
             "valid_years": offer_years,
             "valid_until": valid_until,
             "embedded_in_image_path": "/usr/share/doc/openels/SOURCE-OFFER.txt",
-            "request_channel": f"https://github.com/{recipe.org}/openels/issues",
+            "request_channel": f"https://github.com/{recipe.org}/pkgswork-els/issues",
         },
         "primary_source_archives": primary_sources,
         "gpl_lgpl_source_packages": source_entries,
@@ -723,7 +723,7 @@ def build_rpm_copyleft_source_manifest(
             "valid_years": offer_years,
             "valid_until": valid_until,
             "embedded_in_image_path": "/usr/share/doc/openels/SOURCE-OFFER.txt",
-            "request_channel": f"https://github.com/{recipe.org}/openels/issues",
+            "request_channel": f"https://github.com/{recipe.org}/pkgswork-els/issues",
         },
         "primary_source_archives": [primary_srpm_entry],
         "locked_binary_rpms": [r.model_dump() for r in recipe.upstream.locked_rpms],

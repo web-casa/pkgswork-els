@@ -366,7 +366,7 @@ def test_custom_spdx_merge_and_openvex_generation(repo_root: Path) -> None:
     merged = merge_custom_spdx(
         syft_spdx=base_spdx,
         recipe=recipe,
-        image_ref="ghcr.io/open-els/els-for-php:8.1-fpm",
+        image_ref="ghcr.io/web-casa/els-for-php:8.1-fpm",
         image_digest=digest,
         variant="fpm",
     )
@@ -374,7 +374,7 @@ def test_custom_spdx_merge_and_openvex_generation(repo_root: Path) -> None:
     merged_twice = merge_custom_spdx(
         syft_spdx=merged,
         recipe=recipe,
-        image_ref="ghcr.io/open-els/els-for-php:8.1-fpm",
+        image_ref="ghcr.io/web-casa/els-for-php:8.1-fpm",
         image_digest=digest,
         variant="fpm",
     )
@@ -390,7 +390,7 @@ def test_custom_spdx_merge_and_openvex_generation(repo_root: Path) -> None:
 
     vex = generate_openvex(
         recipe=recipe,
-        image_ref="ghcr.io/open-els/els-for-php:8.1-fpm",
+        image_ref="ghcr.io/web-casa/els-for-php:8.1-fpm",
         image_digest=digest,
         vuln_ids=["GHSA-1111-2222-3333", "GHSA-4444-5555-6666", "CVE-2026-99999"],
         verified_fixed_ids={"GHSA-1111-2222-3333"},
@@ -407,7 +407,7 @@ def test_custom_spdx_merge_and_openvex_generation(repo_root: Path) -> None:
     assert "justification" not in by_id["CVE-2026-99999"]
     assert "not-affected" in by_id["CVE-2026-99999"]["impact_statement"]
     # Verify percent-encoding of repository_url qualifier in product @id
-    assert "repository_url=ghcr.io%2Fopen-els" in by_id["GHSA-1111-2222-3333"]["products"][0]["@id"]
+    assert "repository_url=ghcr.io%2Fweb-casa" in by_id["GHSA-1111-2222-3333"]["products"][0]["@id"]
 
 
 def test_gpl_source_manifest_multiarch_and_strict_tsv(repo_root: Path) -> None:
@@ -430,7 +430,7 @@ def test_gpl_source_manifest_multiarch_and_strict_tsv(repo_root: Path) -> None:
     manifest = build_gpl_source_manifest(
         recipe=recipe,
         recipe_rel_path="recipes/mysql/8.0.yaml",
-        image_ref="ghcr.io/open-els/mysql-compat:8.0",
+        image_ref="ghcr.io/web-casa/mysql-compat:8.0",
         image_digest="sha256:" + "b" * 64,
         packages=pkgs,
         primary_source_sha256s={"mysql-8.0_8.0.46.orig.tar.gz": "c" * 64},
@@ -611,7 +611,7 @@ def test_openvex_cli_rejects_mismatched_evaluated_version_commit_missing_series_
             "--recipe",
             str(repo_root / "recipes/mysql/8.0.yaml"),
             "--image-ref",
-            "ghcr.io/open-els/mysql-compat:8.0",
+            "ghcr.io/web-casa/mysql-compat:8.0",
             "--image-digest",
             digest,
             "--syft-spdx",
@@ -663,7 +663,7 @@ def test_openvex_cli_rejects_mismatched_evaluated_version_commit_missing_series_
             "--recipe",
             str(repo_root / "recipes/runtime-php/8.1.yaml"),
             "--image-ref",
-            "ghcr.io/open-els/els-for-php:8.1-fpm",
+            "ghcr.io/web-casa/els-for-php:8.1-fpm",
             "--image-digest",
             digest,
             "--variant",
@@ -693,7 +693,7 @@ def test_openvex_cli_rejects_mismatched_evaluated_version_commit_missing_series_
             "--recipe",
             str(repo_root / "recipes/runtime-php/8.1.yaml"),
             "--image-ref",
-            "ghcr.io/open-els/els-for-php:8.1-fpm",
+            "ghcr.io/web-casa/els-for-php:8.1-fpm",
             "--image-digest",
             digest,
             "--variant",
@@ -718,7 +718,7 @@ def test_openvex_cli_rejects_mismatched_evaluated_version_commit_missing_series_
             "--recipe",
             str(repo_root / "recipes/runtime-php/8.1.yaml"),
             "--image-ref",
-            "ghcr.io/open-els/els-for-php:8.1-evil",
+            "ghcr.io/web-casa/els-for-php:8.1-evil",
             "--image-digest",
             digest,
             "--variant",
@@ -895,7 +895,7 @@ def test_models_hardening_base_repo_allowlist_label_injection_org_clause4_and_re
     manifest = build_gpl_source_manifest(
         recipe=php_recipe,
         recipe_rel_path="recipes/runtime-php/8.1.yaml",
-        image_ref="ghcr.io/open-els/els-for-php:8.1-cli",
+        image_ref="ghcr.io/web-casa/els-for-php:8.1-cli",
         image_digest="sha256:" + "a" * 64,
         packages=parse_dpkg_inspection_tsv("libc6:amd64\tglibc\t2.36-9+deb12u9\t2.36-9+deb12u9\t1\n"),
     )
@@ -1031,14 +1031,14 @@ def test_stage2a_formatters_debian_parser_sbom_and_base_apply(
     ng_spdx = merge_custom_spdx(
         syft_spdx=base_spdx,
         recipe=nginx_recipe,
-        image_ref="ghcr.io/open-els/nginx-compat:1.24",
+        image_ref="ghcr.io/web-casa/nginx-compat:1.24",
         image_digest=digest,
     )
     assert len(ng_spdx["annotations"]) == 1
     assert "nginx=1.24.0-2ubuntu7.23" in ng_spdx["annotations"][0]["comment"]
     ng_vex = generate_openvex(
         recipe=nginx_recipe,
-        image_ref="ghcr.io/open-els/nginx-compat:1.24",
+        image_ref="ghcr.io/web-casa/nginx-compat:1.24",
         image_digest=digest,
         vuln_ids=["CVE-2026-00001"],
         verified_fixed_ids={"CVE-2026-00001"},
@@ -1048,14 +1048,14 @@ def test_stage2a_formatters_debian_parser_sbom_and_base_apply(
     rd_spdx = merge_custom_spdx(
         syft_spdx=base_spdx,
         recipe=redis_recipe,
-        image_ref="ghcr.io/open-els/redis-compat:7.0",
+        image_ref="ghcr.io/web-casa/redis-compat:7.0",
         image_digest=digest,
     )
     assert len(rd_spdx["annotations"]) == 1
     assert "redis=5:7.0.15-1~deb12u10" in rd_spdx["annotations"][0]["comment"]
     rd_vex = generate_openvex(
         recipe=redis_recipe,
-        image_ref="ghcr.io/open-els/redis-compat:7.0",
+        image_ref="ghcr.io/web-casa/redis-compat:7.0",
         image_digest=digest,
         vuln_ids=["CVE-2026-00002"],
         verified_fixed_ids={"CVE-2026-00002"},
@@ -1065,7 +1065,7 @@ def test_stage2a_formatters_debian_parser_sbom_and_base_apply(
     rd_manifest = build_gpl_source_manifest(
         recipe=redis_recipe,
         recipe_rel_path="recipes/redis/7.0.yaml",
-        image_ref="ghcr.io/open-els/redis-compat:7.0",
+        image_ref="ghcr.io/web-casa/redis-compat:7.0",
         image_digest=digest,
         packages=parse_dpkg_inspection_tsv("libc6:amd64\tglibc\t2.36-9+deb12u9\t2.36-9+deb12u9\t1\n"),
     )
@@ -1276,80 +1276,65 @@ def test_pi_review_hardening_urls_hop_redirects_cross_series_dla_and_legal_docs(
         validate_repo_references(tmp_path, redis_recipe)
 
 
-def test_bilingual_website_integrity_and_ssot_doc_consistency(repo_root: Path) -> None:
-    pub = repo_root / "website" / "public"
-    en_html = (pub / "index.html").read_text(encoding="utf-8")
-    zh_html = (pub / "zh" / "index.html").read_text(encoding="utf-8")
-    data_js = (pub / "assets" / "openels-data.js").read_text(encoding="utf-8")
+def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
+    api_dir = repo_root / "api" / "v1"
+    catalog_path = api_dir / "catalog.json"
+    assert catalog_path.is_file(), "Missing rendered api/v1/catalog.json"
 
-    # 1. Rendered openels-data.js stays synchronized with catalog.json & recipes
-    assert data_js.startswith("// AUTO-GENERATED BY `openels render`")
-    prefix = "window.OPENELS_DATA = "
-    idx = data_js.index(prefix)
-    payload_str = data_js[idx + len(prefix) :].strip().rstrip(";")
-    site_data = json.loads(payload_str)
-    catalog = json.loads((pub / "api" / "v1" / "catalog.json").read_text(encoding="utf-8"))
-    assert site_data["totalSeries"] == len(catalog["stacks"]) == 8
-    # All 9 static API endpoints (catalog + 8 stacks, including PHP 8.0 and 8.2) exposed in apiEndpoints (P2-8)
-    ep_paths = {ep["path"] for ep in site_data["apiEndpoints"]}
-    assert "/api/v1/runtime/8.0.json" in ep_paths
-    assert "/api/v1/runtime/8.2.json" in ep_paths
-    assert len(ep_paths) == 9
-    assert {s["repository"] for s in site_data["stacks"]} == {
-        s["repository"] for s in catalog["stacks"]
+    # 1. Machine-readable catalog.json contract matches web-casa/pkgswork-els + pkgs.work/els
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    assert catalog["schema_version"] == 1
+    assert catalog["project"] == "Pkgs.Work ELS"
+    assert catalog["powered_by"] == "OpenELS"
+    assert catalog["portal"] == "https://pkgs.work/els"
+    assert catalog["organization"] == "https://github.com/web-casa"
+    assert catalog["repository"] == "https://github.com/web-casa/pkgswork-els"
+    assert catalog["releases_url"] == "https://github.com/web-casa/pkgswork-els/releases"
+    assert "web-casa/pkgswork-els" in catalog["oidc_identity_regex"]
+
+    stacks = catalog["stacks"]
+    assert len(stacks) == 8
+    expected_slugs = {
+        "mysql-8.0",
+        "nginx-1.24",
+        "postgres-13",
+        "redis-7.0",
+        "php-7.4",
+        "php-8.0",
+        "php-8.1",
+        "php-8.2",
     }
+    assert {s["slug"] for s in stacks} == expected_slugs
 
-    # 2. Zero prototype leftovers, valid reciprocal hreflang, JSON-LD, and existing local assets
-    forbidden_prototype_tokens = (
-        "01-oil-story",
-        "All 6 Versions",
-        "全部 6 款",
-        "Design Gallery",
-        "设计总览",
-    )
-    for page_label, html, base_dir, expected_canonical in [
-        ("EN", en_html, pub, "https://openels.org/"),
-        ("ZH", zh_html, pub / "zh", "https://openels.org/zh/"),
-    ]:
-        for tok in forbidden_prototype_tokens:
-            assert tok not in html, f"{page_label} page still contains prototype token: {tok!r}"
-        assert f'<link rel="canonical" href="{expected_canonical}" />' in html
-        assert 'hreflang="en" href="https://openels.org/"' in html
-        assert 'hreflang="zh-CN" href="https://openels.org/zh/"' in html
-        assert 'hreflang="x-default" href="https://openels.org/"' in html
+    for entry in stacks:
+        assert entry["repository"].startswith("ghcr.io/web-casa/")
+        assert entry["detail_api"].startswith("/api/els/v1/")
+        data_file = (repo_root / entry["repo_data_path"]).resolve()
+        assert data_file.is_relative_to(api_dir.resolve())
+        assert data_file.is_file(), f"Missing stack API contract file: {data_file}"
+        detail = json.loads(data_file.read_text(encoding="utf-8"))
+        assert detail["schema_version"] == 1
+        assert detail["slug"] == entry["slug"]
+        assert detail["repository"] == entry["repository"]
+        assert detail["product_type"] == entry["product_type"]
+        assert detail["series"] == entry["series"]
 
-        # Parse embedded Schema.org JSON-LD
-        ld_matches = re.findall(
-            r'<script type="application/ld\+json">(.*?)</script>', html, flags=re.DOTALL
-        )
-        assert len(ld_matches) == 1, f"{page_label} page must embed exactly one JSON-LD block"
-        ld_obj = json.loads(ld_matches[0])
-        assert ld_obj["@context"] == "https://schema.org"
+    # 2. Redundant standalone website/ directory is retired (portal lives in web-casa/pkgswork)
+    assert not (repo_root / "website").exists()
 
-        # Every local assets/* reference must resolve to a real file
-        for ref in re.findall(r'(?:src|href)="(\.{1,2}/assets/[^"]+)"', html):
-            resolved = (base_dir / ref).resolve()
-            assert resolved.is_file(), f"{page_label} missing local asset: {ref} -> {resolved}"
-
-    # 3. Static hosting essentials
-    robots = (pub / "robots.txt").read_text(encoding="utf-8")
-    assert "Sitemap: https://openels.org/sitemap.xml" in robots
-    sitemap = (pub / "sitemap.xml").read_text(encoding="utf-8")
-    assert "https://openels.org/" in sitemap and "https://openels.org/zh/" in sitemap
-    headers = (pub / "_headers").read_text(encoding="utf-8")
-    assert "X-Content-Type-Options: nosniff" in headers
-    assert "Access-Control-Allow-Origin: *" in headers
-    assert (pub / "404.html").is_file()
-
-    # 4. SSoT documentation consistency across legal, phase2-4 roadmap, and optional local baseline
+    # 3. SSoT documentation consistency across legal, phase2-4 roadmap, and optional local baseline
     legal_md = (repo_root / "docs" / "LEGAL_AND_COMPLIANCE.md").read_text(encoding="utf-8")
     phase2_md = (repo_root / "docs" / "PHASE2_4_MULTI_ELS_PLAN.md").read_text(encoding="utf-8")
-    assert "ghcr.io/open-els/els-for-php" in legal_md
+    assert "ghcr.io/web-casa/els-for-php" in legal_md
     assert "OpenELS for PHP" in legal_md
+    assert "https://pkgs.work/els" in legal_md
+    assert "https://github.com/web-casa/pkgswork-els" in legal_md
     assert "images/mysql/8.0/SOURCE-OFFER.txt" in legal_md
     assert "images/runtime-php/common/SOURCE-OFFER.txt" in legal_md
     assert "PHASE2_4_MULTI_ELS_PLAN.md" in legal_md
     assert "LEGAL_AND_COMPLIANCE.md" in phase2_md
+    assert "https://pkgs.work/els" in phase2_md
+    assert "https://github.com/web-casa/pkgswork-els" in phase2_md
     # Never leak local workstation paths into public docs
     assert "/home/" not in phase2_md and "/home/" not in legal_md
 
@@ -1847,7 +1832,7 @@ def test_stage2b1_pi_review_hardening_gpg_decompress_dockerfile_and_srpm_archive
         build_rpm_copyleft_source_manifest(
             recipe=load_recipe(repo_root / "recipes/postgres/13.yaml"),
             recipe_rel_path="recipes/postgres/13.yaml",
-            image_ref="ghcr.io/open-els/postgres-compat:13.23-11.el9_9-r1",
+            image_ref="ghcr.io/web-casa/postgres-compat:13.23-11.el9_9-r1",
             image_digest="sha256:" + "d" * 64,
             packages=orphan_pkgs,
             srpm_archive_index={

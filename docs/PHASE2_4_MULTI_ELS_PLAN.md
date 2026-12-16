@@ -3,7 +3,7 @@
 > **文档状态**：v2.0 终稿（已经过 `pi-review --web` 独立审查并完成全部 1 项 P0、4 项 P1、8 项 P2 核验修订）  
 > **基准核查日期**：2026-12-16  
 > **独立审查记录**：Pi Review（`opencode-go/deepseek-v4.1-flash`, `--thinking high`, `--web`, `STATUS=complete`, 12 turns / 34 tools，2026-12-16 完成独立复审并闭环全部 P0/P1/P2）  
-> **适用项目**：OpenELS（`https://github.com/open-els/openels` | `https://openels.org`）  
+> **适用项目**：Pkgs.Work ELS / OpenELS（`https://github.com/web-casa/pkgswork-els` | `https://pkgs.work/els`）  
 > **单一真相源声明**：自本文档 v2.0 定稿起，**产品扩展矩阵与上游生命周期**以本文档为准，**法务、许可证与命名红线**以 [docs/LEGAL_AND_COMPLIANCE.md](./LEGAL_AND_COMPLIANCE.md) 为唯一真相源；早期内部 Phase 0/1 历史基线文档（`OPENELS_ARCHITECTURE_AND_PHASE0_1_PLAN.md`）中已过时的 Phase 2–4 草案、旧 L1 命名与 Freexian 条目已在 `P2-0` 中标注为 `superseded`。  
 > **产品边界约束**：Phase 2–4 继续坚持**容器优先**（GHCR 双架构 `linux/amd64` + `linux/arm64` + 透明供应链 + 静态安全 API），宿主机 APT/RPM 源仍按需后置。
 
@@ -71,7 +71,7 @@ Phase 2–4 将这套供应链体系**受控复制**到更多高价值 EOL 基�
 
 ```mermaid
 flowchart LR
-    P0["P2-0 文档与法务收口<br/>合入 PR #3 · 统一 SSoT<br/>双语官网落地 website/"]
+    P0["P2-0 文档与法务收口<br/>合入 PR #3 · 统一 SSoT<br/>对外合约 api/v1/ + Pkgs.Work /els"]
     W2A["Stage 2A (零新底座速胜)<br/>OpenELS for PHP 8.2<br/>Nginx 1.24 · Redis 7.0"]
     W2B1["Stage 2B-1 (范式 A-EL 底座)<br/>AlmaLinux 9/8 锁版 + 归档镜像<br/>PostgreSQL 13 纵向切片"]
     W2B2["Stage 2B-2 (EL 长跑道全家桶)<br/>PostgreSQL 12 · Redis 6.2 · Python 3.9"]
@@ -89,23 +89,23 @@ flowchart LR
 
 | 波次 | 产品与版本 | 官方 EOL | 实证公开上游（2026-12-16 实时核查） | 上游保障等级与维护终点 | 构建范式 | GHCR 仓库与浮动标签 | 系统 OpenSSL 层 | 架构 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Stage 2A** | **OpenELS for PHP 8.2** | `2026-12-31` | `remicollet/php-src-security`（2027-01 分支开出后切换）+ Debian 12 `bookworm-security` (`8.2.36-1~deb12u1`) 交叉核验 | 社区活跃维护 + Debian LTS `best-effort` 至 `2028-06-30` | **范式 B**（复用） | `ghcr.io/open-els/els-for-php:8.2-{cli,fpm,apache}` | Debian 12 OpenSSL `3.0.x`（原生支持） | `amd64` + `arm64` |
-| **Stage 2A** | **Nginx 1.24** | `2025-04` | Ubuntu 24.04 `noble/main`（`1.24.0-2ubuntu7.23`，Security 源活跃） | **Canonical Standard Support 至 `2029-06`** | **范式 A-DEB**（复用） | `ghcr.io/open-els/nginx-compat:1.24` | Ubuntu 24.04 OpenSSL `3.0.x` *(加注公网 PQC 提示)* | `amd64` + `arm64` |
-| **Stage 2A** | **Redis 7.0** *(BSD-3)* | 已 EOL | Debian 12 `bookworm-security`（`5:7.0.15-1~deb12u10`，DLA 持续更新） | **Debian 12 LTS `best-effort` 至 `2028-06-30`** *(纳入未支持清单监控)* | **范式 A-DEB**（扩展） | `ghcr.io/open-els/redis-compat:7.0` | Debian 12 OpenSSL `3.0.x` | `amd64` + `arm64` |
-| **Stage 2B-1** | **PostgreSQL 13** | `2025-11-13` | AlmaLinux 9 `appstream` 非模块 Full-Life RPM（`postgresql-13.23-11.el9_9`，`2026-12-02`） | **RHEL/AlmaLinux 9 Full-Life 至 `2032-05-31`** | **范式 A-EL**（新建） | `ghcr.io/open-els/postgres-compat:13` | **EL9 OpenSSL `3.5.x`** *(支持 `X25519MLKEM768`)* | `amd64` + `arm64` |
-| **Stage 2B-2** | **PostgreSQL 12** | `2024-11-14` | AlmaLinux 8 `appstream` 模块流 `postgresql:12`（`postgresql-12.22-13.el8`，`2026-12-02`） | **RHEL/AlmaLinux 8 Full-Life 至 `2029-05-31`** | **范式 A-EL**（复用） | `ghcr.io/open-els/postgres-compat:12` | EL8 OpenSSL `1.1.1k` | `amd64` + `arm64` |
-| **Stage 2B-2** | **Redis 6.2** *(BSD-3)* | **`2027-04-01`** | AlmaLinux 9 `appstream` 非模块 Full-Life RPM（`redis-6.2.24-2.el9_9`，`2026-12-10`） | **RHEL/AlmaLinux 9 Full-Life 至 `2032-05-31`** | **范式 A-EL**（复用） | `ghcr.io/open-els/redis-compat:6.2` | **EL9 OpenSSL `3.5.x`** *(支持 `X25519MLKEM768`)* | `amd64` + `arm64` |
-| **Stage 2B-2** | **Python 3.9** | `2025-10-31` | AlmaLinux 9 `baseos`/`appstream` 非模块系统 Python（`python3.9-3.9.25-17.el9_9.1`，`2026-12-08`） | **RHEL/AlmaLinux 9 Full-Life 至 `2032-05-31`** | **范式 A-EL**（复用） | `ghcr.io/open-els/python-compat:3.9` | **EL9 OpenSSL `3.5.x`** *(支持 `X25519MLKEM768`)* | `amd64` + `arm64` |
-| **Stage 2B-3** | **MySQL 5.7** *(SEO 专项)* | `2023-10-31` | `percona/percona-server` 公开标签（现 `Percona-Server-5.7.44-60`，`5.7` 分支最近提交 `2026-06-25`） | **无硬承诺（季度公开，存在 3–6 个月滞后，动态看板透明公示）** | **范式 B-M57**（强前置门禁） | `ghcr.io/open-els/mysql-compat:5.7` *(严格隔离 8.0)* | 默认 **EL8 OpenSSL `1.1.1k`**；Debian 12 `3.0` 仅作 `P2-M57` 实测备选 | `amd64` 正式；`arm64` 实验 |
+| **Stage 2A** | **OpenELS for PHP 8.2** | `2026-12-31` | `remicollet/php-src-security`（2027-01 分支开出后切换）+ Debian 12 `bookworm-security` (`8.2.36-1~deb12u1`) 交叉核验 | 社区活跃维护 + Debian LTS `best-effort` 至 `2028-06-30` | **范式 B**（复用） | `ghcr.io/web-casa/els-for-php:8.2-{cli,fpm,apache}` | Debian 12 OpenSSL `3.0.x`（原生支持） | `amd64` + `arm64` |
+| **Stage 2A** | **Nginx 1.24** | `2025-04` | Ubuntu 24.04 `noble/main`（`1.24.0-2ubuntu7.23`，Security 源活跃） | **Canonical Standard Support 至 `2029-06`** | **范式 A-DEB**（复用） | `ghcr.io/web-casa/nginx-compat:1.24` | Ubuntu 24.04 OpenSSL `3.0.x` *(加注公网 PQC 提示)* | `amd64` + `arm64` |
+| **Stage 2A** | **Redis 7.0** *(BSD-3)* | 已 EOL | Debian 12 `bookworm-security`（`5:7.0.15-1~deb12u10`，DLA 持续更新） | **Debian 12 LTS `best-effort` 至 `2028-06-30`** *(纳入未支持清单监控)* | **范式 A-DEB**（扩展） | `ghcr.io/web-casa/redis-compat:7.0` | Debian 12 OpenSSL `3.0.x` | `amd64` + `arm64` |
+| **Stage 2B-1** | **PostgreSQL 13** | `2025-11-13` | AlmaLinux 9 `appstream` 非模块 Full-Life RPM（`postgresql-13.23-11.el9_9`，`2026-12-02`） | **RHEL/AlmaLinux 9 Full-Life 至 `2032-05-31`** | **范式 A-EL**（新建） | `ghcr.io/web-casa/postgres-compat:13` | **EL9 OpenSSL `3.5.x`** *(支持 `X25519MLKEM768`)* | `amd64` + `arm64` |
+| **Stage 2B-2** | **PostgreSQL 12** | `2024-11-14` | AlmaLinux 8 `appstream` 模块流 `postgresql:12`（`postgresql-12.22-13.el8`，`2026-12-02`） | **RHEL/AlmaLinux 8 Full-Life 至 `2029-05-31`** | **范式 A-EL**（复用） | `ghcr.io/web-casa/postgres-compat:12` | EL8 OpenSSL `1.1.1k` | `amd64` + `arm64` |
+| **Stage 2B-2** | **Redis 6.2** *(BSD-3)* | **`2027-04-01`** | AlmaLinux 9 `appstream` 非模块 Full-Life RPM（`redis-6.2.24-2.el9_9`，`2026-12-10`） | **RHEL/AlmaLinux 9 Full-Life 至 `2032-05-31`** | **范式 A-EL**（复用） | `ghcr.io/web-casa/redis-compat:6.2` | **EL9 OpenSSL `3.5.x`** *(支持 `X25519MLKEM768`)* | `amd64` + `arm64` |
+| **Stage 2B-2** | **Python 3.9** | `2025-10-31` | AlmaLinux 9 `baseos`/`appstream` 非模块系统 Python（`python3.9-3.9.25-17.el9_9.1`，`2026-12-08`） | **RHEL/AlmaLinux 9 Full-Life 至 `2032-05-31`** | **范式 A-EL**（复用） | `ghcr.io/web-casa/python-compat:3.9` | **EL9 OpenSSL `3.5.x`** *(支持 `X25519MLKEM768`)* | `amd64` + `arm64` |
+| **Stage 2B-3** | **MySQL 5.7** *(SEO 专项)* | `2023-10-31` | `percona/percona-server` 公开标签（现 `Percona-Server-5.7.44-60`，`5.7` 分支最近提交 `2026-06-25`） | **无硬承诺（季度公开，存在 3–6 个月滞后，动态看板透明公示）** | **范式 B-M57**（强前置门禁） | `ghcr.io/web-casa/mysql-compat:5.7` *(严格隔离 8.0)* | 默认 **EL8 OpenSSL `1.1.1k`**；Debian 12 `3.0` 仅作 `P2-M57` 实测备选 | `amd64` 正式；`arm64` 实验 |
 
 > **命名安全底线**：全系绝不发布跨大版本的 `latest` 标签；`mysql-compat:5.7` 与 `mysql-compat:8.0` 共享仓库但浮动标签严格绑定主次版本且内置双向数据字典熔断。
 
 ### 3.3 Wave 3 与 Wave 4 储备清单（不提前编码）
 
 - **Wave 3（按需/窄场景）**：
-  - `ghcr.io/open-els/nginx-compat:1.26`（Debian 13 `trixie` 至 `2030-06` 或 AlmaLinux 10 `appstream` 至 `2035-05`，OpenSSL `3.5.x`，承接公网混合 PQC 反向代理需求）。
-  - `ghcr.io/open-els/ruby-compat:3.2`（Ubuntu 24.04 `noble/main` `3.2.3-1ubuntu0.24.04.9`，至 `2029-06`，按社区需求开启）。
-  - `ghcr.io/open-els/openssl-compat:{1.1.1,3.0}`（严格独立镜像 + 免费公开 EL8/Ubuntu 24.04 源 + 单一 ABI 断言 + 强红字 PQC 声明）。
+  - `ghcr.io/web-casa/nginx-compat:1.26`（Debian 13 `trixie` 至 `2030-06` 或 AlmaLinux 10 `appstream` 至 `2035-05`，OpenSSL `3.5.x`，承接公网混合 PQC 反向代理需求）。
+  - `ghcr.io/web-casa/ruby-compat:3.2`（Ubuntu 24.04 `noble/main` `3.2.3-1ubuntu0.24.04.9`，至 `2029-06`，按社区需求开启）。
+  - `ghcr.io/web-casa/openssl-compat:{1.1.1,3.0}`（严格独立镜像 + 免费公开 EL8/Ubuntu 24.04 源 + 单一 ABI 断言 + 强红字 PQC 声明）。
   - `OpenELS for PHP 7.2 / 7.3`（按需开启，需独立验证 OpenSSL 3 补丁）。
 - **Wave 4（2027 H2 – 2028 日历雷达，仅接入 `openels watch` 预警）**：
   - `PostgreSQL 15`（EOL `2027-11`）、`Python 3.11`（EOL `2027-10`）、`PHP 8.3`（EOL `2027-12-31`）、`PostgreSQL 16` & `Python 3.12`（EOL `2028-10/11`）。
@@ -159,13 +159,13 @@ OpenELS 范式 A-EL 采用以下 **三层不可变锁版与归档机制**：
 
 ### 5.1 Stage 2A：OpenELS for PHP 8.2 / Nginx 1.24 / Redis 7.0
 
-#### ① OpenELS for PHP 8.2（`ghcr.io/open-els/els-for-php:8.2-{cli,fpm,apache}`）
+#### ① OpenELS for PHP 8.2（`ghcr.io/web-casa/els-for-php:8.2-{cli,fpm,apache}`）
 - **双阶段上游衔接与回退预案**：
   - 截至 `2026-12-16`，`remicollet/php-src-security` 已确认活跃维护 `7.2–8.1` 分支，`PHP-8.2-security-backports` 预计在 `2026-12-31` 官方 EOL 后开出。
   - **衔接策略**：`2026-12` 先基于官方 `php-8.2.x` 最终版跑通模板与双架构测试（不标榜 post-EOL 补丁）；待 `remicollet` 开出 8.2 分支并落地首个安全提交后正式发布首版 ELS。**预案**：若 `remicollet` 延迟开分支，可启用 Debian 12 `bookworm-security`（实测已更新至 `8.2.36-1~deb12u1`）源码补丁队列作为备选交叉来源。
 - **技术与法务**：原生支持 OpenSSL 3.0 与新版 `libxml2`，零兼容补丁；完整沿用 [docs/LEGAL_AND_COMPLIANCE.md](./LEGAL_AND_COMPLIANCE.md) 的 `els-for-php` 命名、`PHP-LICENSE-3.01` 第 4/6 条硬门禁与 `tests/test_php.py`。
 
-#### ② Nginx 1.24（`ghcr.io/open-els/nginx-compat:1.24`）
+#### ② Nginx 1.24（`ghcr.io/web-casa/nginx-compat:1.24`）
 - **官方接口对齐（对标 `nginxinc/docker-nginx`，BSD-2-Clause）**：
   - 预建固定 **`nginx`（`101:101`）**（替代 Ubuntu 默认 `www-data 33:33`）；
   - 完整保留 `/docker-entrypoint.d/`（`10-listen-on-ipv6-by-default.sh`、`20-envsubst-on-templates.sh`、`30-tune-worker-processes.sh`、`.envsh`）并保留 F5 BSD-2-Clause 版权头；
@@ -180,7 +180,7 @@ OpenELS 范式 A-EL 采用以下 **三层不可变锁版与归档机制**：
 
 ### 5.2 Stage 2B-1 & 2B-2：PostgreSQL 13 / 12 与 Python 3.9
 
-#### ④ PostgreSQL 13 & 12（`ghcr.io/open-els/postgres-compat:{13,12}`）
+#### ④ PostgreSQL 13 & 12（`ghcr.io/web-casa/postgres-compat:{13,12}`）
 - **官方接口对齐（对标 `docker-library/postgres`，MIT）**：
   - 安装 RPM 前预建固定 **`postgres`（`999:999`）**（避免 AlmaLinux 默认 `UID 26` 冲突），统一 `PGDATA=/var/lib/postgresql/data`，完整支持官方环境变量与 `/docker-entrypoint-initdb.d/`（`.sh`/`.sql`/`.sql.gz`/`.sql.xz`/`.sql.zst`）。
   - 首版内置 `postgresql-contrib`（`pg_stat_statements`、`pgcrypto`、`uuid-ossp`、`pg_trgm`、`hstore`）；第三方二进制扩展（`PostGIS`/`pgvector`）不内置，提供多阶段构建示例。
@@ -199,7 +199,7 @@ OpenELS 范式 A-EL 采用以下 **三层不可变锁版与归档机制**：
              - **PG 13**：先查询 `SELECT collname, collversion, pg_collation_actual_version(oid) FROM pg_collation WHERE collversion IS NOT NULL AND collversion <> pg_collation_actual_version(oid);`（注意 PG 13 仍不跟踪库默认排序规则，故默认排序规则文本索引仍须人工重建！），完成 `REINDEX INDEX CONCURRENTLY` 后对变动排序规则逐条执行 `ALTER COLLATION <name> REFRESH VERSION`，验证无误后再由运维运行 `openels-stamp-pgdata` 写入新 `glibc_version` 标记文件。
   - **G3 必测夹具**：新增真实跨 glibc 迁移测试夹具，覆盖：① 同 glibc 重启（不误伤）；② 无标记文件 Debian 11/12 卷挂入 EL9（必阻断）；③ 默认 `C` 库 + 列级 `COLLATE "en_US.utf8"` 唯一索引与 ICU 排序规则校验。
 
-#### ⑤ Python 3.9（`ghcr.io/open-els/python-compat:3.9`）
+#### ⑤ Python 3.9（`ghcr.io/web-casa/python-compat:3.9`）
 - 基于 `almalinux:9-minimal` 安装 `python3`（`3.9.25`）与 `python3-pip`，建立 `/usr/local/bin/python` 与 `/usr/local/bin/pip` 兼容软链，保留 `venv`、`sqlite3`、`ctypes`、`ssl`（链接 EL9 **OpenSSL `3.5.x`**）。
 - 提供精简运行时标签（`3.9-slim` / `3.9`）与含 `python3-devel`/`gcc` 编译依赖的 `-dev` 变体；明确公示 `glibc 2.34` 对应 `manylinux_2_17` 至 `manylinux_2_34` wheel 兼容范围。
 
@@ -264,7 +264,7 @@ OpenELS 范式 A-EL 采用以下 **三层不可变锁版与归档机制**：
 
 | 阶段 | 核心交付物 | 强制前置/验收条件 | 务实预估周期 |
 | --- | --- | --- | --- |
-| **P2-0：Phase 1 收口与文档 SSoT 统一** | 合入 PR #3；双语 V01 官网工程化落入 `website/`；更新 `LEGAL_AND_COMPLIANCE.md` 覆盖 Phase 2 全栈并标记旧架构草案 `superseded` | PR #3 合入；官网构建与 `/api/v1/*.json` 绿灯；`openels validate` 文档一致性检查通过 | **3–4 天** |
+| **P2-0：Phase 1 收口与文档 SSoT 统一** | 合入 PR #3；对外契约落地 `api/v1/`（由 Pkgs.Work `https://pkgs.work/els` 统一承载双语门户）；更新 `LEGAL_AND_COMPLIANCE.md` 覆盖 Phase 2 全栈并标记旧架构草案 `superseded` | PR #3 合入；`api/v1/*.json` 零漂移绿灯；`openels validate` 文档一致性检查通过 | **3–4 天** |
 | **Stage 2A：零新底座速胜 + 共享守卫库** | 抽出 `images/common/openels-guard.sh`；上线 `OpenELS for PHP 8.2`、`Nginx 1.24`、`Redis 7.0` | `debian_apt` + `debian-security-support` 监控就绪；全栈通过双架构 G1–G5 + QA 虚拟机场景 A | **1 周** |
 | **Stage 2B-1：范式 A-EL 底座与 PG 13 切片** | `almalinux_rpm` Schema、不可变 RPM+全量 Copyleft SRPM 归档、`rpmvercmp`+OVAL VEX 解析、`PostgreSQL 13` 纵向切片 | 历史配方离线重建验证通过；PG 13 分版本 `glibc` Collation 熔断（含列级 `COLLATE`/ICU 夹具）全绿；首次 EL9 原子发版成功 | **1.5 周** |
 | **Stage 2B-2：EL 长跑道全家桶** | `PostgreSQL 12`（含 EL8 `dnf` 模块流构建验证）、`Redis 6.2`、`Python 3.9` | 全部通过 G1–G5 + QA 虚拟机场景 C（含 EL9 OpenSSL `3.5.x` TLS 实测） | **1.5 周** |

@@ -18,4 +18,4 @@ OpenELS provides independent, publicly verifiable community container builds of 
 ## Reporting a Vulnerability
 
 - **Upstream kernel/runtime CVEs**: Report directly to the respective upstream security team (Ubuntu Security Team, PHP Security Group, or `remicollet/php-src-security`).
-- **OpenELS packaging, entrypoint, CI/CD, or supply-chain issues**: Please open a private GitHub Security Advisory at `https://github.com/open-els/openels/security/advisories/new` rather than a public issue.
+- **OpenELS / Pkgs.Work ELS packaging, entrypoint, CI/CD, or supply-chain issues**: Please open a private GitHub Security Advisory at `https://github.com/web-casa/pkgswork-els/security/advisories/new` rather than a public issue.

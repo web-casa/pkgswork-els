@@ -1,7 +1,7 @@
 # OpenELS Legal, Licensing & Trademark Compliance Policy
 
 > Last updated: 2026-12-16  
-> Project organization: `https://github.com/open-els` | Portal: `https://openels.org`  
+> Project repository: `https://github.com/web-casa/pkgswork-els` | Portal: `https://pkgs.work/els`  
 > **Single Source of Truth (SSoT)**: This document is the authoritative governance policy for OpenELS naming, trademarks, licensing, and source-code archival across all phases (superseding the earlier Phase 0 draft L1 naming text in the internal Phase 0/1 baseline document). For the active Phase 2–4 product matrix and upstream lifecycle roadmap, see [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_MULTI_ELS_PLAN.md).
 
 ---
@@ -24,9 +24,9 @@ Section 6 of the PHP License 3.01 states:
 
 Because OpenELS builds its EOL runtime from `remicollet/php-src-security` (and, for 7.4/8.0, Debian Salsa OpenSSL 3 compatibility patches), the resulting images follow both Clauses 4 and 6:
 
-1. **Repository & Product Naming**: Unless written permission from `group@php.net` is obtained and archived in this repository (`php_group_written_permission_ref` in `recipes/runtime-php/*.yaml`), OCI image repositories may **never** be named `php`, `php-*`, or `phpfoo` (and `org` may not contain `php`) — they must either follow the explicit `*-for-php` pattern (`ghcr.io/open-els/els-for-php`, product title **`OpenELS for PHP`**) or omit `php` entirely.
+1. **Repository & Product Naming**: Unless written permission from `group@php.net` is obtained and archived in this repository (`php_group_written_permission_ref` in `recipes/runtime-php/*.yaml`), OCI image repositories may **never** be named `php`, `php-*`, or `phpfoo` (and `org` may not contain `php`) — they must either follow the explicit `*-for-php` pattern (`ghcr.io/web-casa/els-for-php`, product title **`OpenELS for PHP`**) or omit `php` entirely.
 2. **Automated Gate G5**: `openels validate` fails CI if any `runtime-php` recipe uses `php`, `php-*`, or `phpfoo` in `image_repo` (or `php` in `org` or tags) without a structured `php_group_written_permission_ref` (`path` under `docs/permissions/`, verified `sha256`, and `granted_at` date) pointing to a non-empty archived permission file in this repository.
-3. **Preserved License Texts & Clause 6 Acknowledgment (PHP-Derived Images)**: Every PHP-derived image (`ghcr.io/open-els/els-for-php`) includes verbatim copies of `PHP-LICENSE-3.01`, `ZEND-LICENSE`, `UPSTREAM-NEWS`, `DOCKER-SCRIPTS-LICENSE.MIT`, `SOURCE-OFFER.txt` (carrying the Clause 6 acknowledgment), and (for 7.4/8.0) `PATCH-MANIFEST.json` under `/usr/share/doc/openels/`.
+3. **Preserved License Texts & Clause 6 Acknowledgment (PHP-Derived Images)**: Every PHP-derived image (`ghcr.io/web-casa/els-for-php`) includes verbatim copies of `PHP-LICENSE-3.01`, `ZEND-LICENSE`, `UPSTREAM-NEWS`, `DOCKER-SCRIPTS-LICENSE.MIT`, `SOURCE-OFFER.txt` (carrying the Clause 6 acknowledgment), and (for 7.4/8.0) `PATCH-MANIFEST.json` under `/usr/share/doc/openels/`.
 
 > **Clause 6 Acknowledgment**: This product includes PHP software, freely available from `<http://www.php.net/software/>`.
 
@@ -34,7 +34,7 @@ Because OpenELS builds its EOL runtime from `remicollet/php-src-security` (and, 
 
 ## 3. Oracle MySQL & Upstream Trademark Boundaries
 
-- `MySQL` is a registered trademark of Oracle and/or its affiliates. OpenELS uses the repository name `ghcr.io/open-els/mysql-compat` and descriptive phrases such as *"community container image compatible with MySQL 8.0"* without implying Oracle endorsement or using Oracle/MySQL/Ubuntu logos.
+- `MySQL` is a registered trademark of Oracle and/or its affiliates. OpenELS uses the repository name `ghcr.io/web-casa/mysql-compat` and descriptive phrases such as *"community container image compatible with MySQL 8.0"* without implying Oracle endorsement or using Oracle/MySQL/Ubuntu logos.
 - **Preserved License Texts (MySQL Images)**: Every `mysql-compat` image includes verbatim copies of `LICENSE.GPLv2` and `SOURCE-OFFER.txt` under `/usr/share/doc/openels/`.
 
 ---
@@ -65,12 +65,12 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 
 | Planned Stack | Primary License | Entrypoint Upstream & License | Required Image Repo & Trademark Boundary |
 | --- | --- | --- | --- |
-| **OpenELS for PHP 8.2** | `PHP-3.01` + `Zend` | `docker-library/php` (`MIT`) + `openels-guard.sh` (`Apache-2.0`) | `ghcr.io/open-els/els-for-php` (PHP-3.01 Clauses 4 & 6; identical to 7.4/8.0/8.1) |
-| **Nginx 1.24** | `BSD-2-Clause` | `nginxinc/docker-nginx` (`BSD-2-Clause`) + `openels-guard.sh` | `ghcr.io/open-els/nginx-compat` (no F5/NGINX endorsement or logo) |
-| **Redis 7.0 / 6.2** | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/open-els/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
-| **PostgreSQL 13 / 12** | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/open-els/postgres-compat` (no PGDG endorsement or logo) |
-| **Python 3.9** | `PSF-2.0` | `docker-library/python` (`MIT`) + `openels-guard.sh` | `ghcr.io/open-els/python-compat` (no PSF endorsement or logo) |
-| **MySQL 5.7** *(Percona public source)* | `GPL-2.0-only` | `docker-library/mysql` (`GPL-2.0-only`, GPLv2 §2(a) modified header) + `openels-guard.sh` | `ghcr.io/open-els/mysql-compat:5.7` (no Oracle/Percona endorsement or logo; full source + Boost 1.59 archive) |
+| **OpenELS for PHP 8.2** | `PHP-3.01` + `Zend` | `docker-library/php` (`MIT`) + `openels-guard.sh` (`Apache-2.0`) | `ghcr.io/web-casa/els-for-php` (PHP-3.01 Clauses 4 & 6; identical to 7.4/8.0/8.1) |
+| **Nginx 1.24** | `BSD-2-Clause` | `nginxinc/docker-nginx` (`BSD-2-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/nginx-compat` (no F5/NGINX endorsement or logo) |
+| **Redis 7.0 / 6.2** | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
+| **PostgreSQL 13 / 12** | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
+| **Python 3.9** | `PSF-2.0` | `docker-library/python` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
+| **MySQL 5.7** *(Percona public source)* | `GPL-2.0-only` | `docker-library/mysql` (`GPL-2.0-only`, GPLv2 §2(a) modified header) + `openels-guard.sh` | `ghcr.io/web-casa/mysql-compat:5.7` (no Oracle/Percona endorsement or logo; full source + Boost 1.59 archive) |
 
 ### 5.1 Full-Image RPM Copyleft SRPM Archival Obligation (`almalinux_rpm`)
 - Even when an application binary carries a permissive license (`MIT`, `BSD`, `PSF-2.0`, `PostgreSQL`), the container rootfs distributes Copyleft (`GPL`/`LGPL`/`AGPL`/`MPL`/`GFDL`) OS packages from AlmaLinux/Debian/Ubuntu.

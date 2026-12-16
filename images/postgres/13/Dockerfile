@@ -15,8 +15,8 @@ ENV LANG="en_US.utf8" \
 
 LABEL org.opencontainers.image.title="OpenELS PostgreSQL 13 Compat" \
       org.opencontainers.image.description="Independent community container image packaging AlmaLinux 9 Full-Life security-maintained PostgreSQL 13 with postgresql-contrib, EL9 OpenSSL 3.5.x, and pre-start glibc collation guard. Not affiliated with or endorsed by the PostgreSQL Global Development Group or AlmaLinux OS Foundation." \
-      org.opencontainers.image.url="https://openels.org" \
-      org.opencontainers.image.source="https://github.com/open-els/openels" \
+      org.opencontainers.image.url="https://pkgs.work/els" \
+      org.opencontainers.image.source="https://github.com/web-casa/pkgswork-els" \
       org.opencontainers.image.version="13.23-11.el9_9-r1" \
       org.opencontainers.image.licenses="PostgreSQL" \
       org.openels.licensing.scope="primary-package; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; 100% Copyleft SRPM archive published in GitHub Releases" \

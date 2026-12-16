@@ -11,7 +11,7 @@ License (GPL), Lesser General Public License (LGPL), or other Copyleft licenses.
    (postgresql-13.23-*.src.rpm), rendered Dockerfile, entrypoint scripts,
    SHA256SUMS, and locked binary RPM metadata are archived directly on the
    corresponding GitHub Release at:
-     https://github.com/open-els/openels/releases
+     https://github.com/web-casa/pkgswork-els/releases
 
 2. Full-Image Copyleft SRPM Archive (100% Deduplicated Coverage):
    Because active RPM repositories supersede intermediate errata NVRAs, OpenELS
@@ -31,7 +31,7 @@ License (GPL), Lesser General Public License (LGPL), or other Copyleft licenses.
    physically performing source distribution, a complete machine-readable copy of
    the corresponding source code for all Copyleft binaries included in this image.
    To request corresponding source code, open a source-request issue at:
-     https://github.com/open-els/openels/issues
+     https://github.com/web-casa/pkgswork-els/issues
 
 Non-Affiliation & Cryptographic Boundary Notice:
    OpenELS is an independent community project and is not affiliated with,

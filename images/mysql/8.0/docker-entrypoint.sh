@@ -4,7 +4,7 @@
 # Upstream base: https://github.com/docker-library/mysql (commit 4fc9c40422deb8748321f1a84ed1482881e681f6)
 #
 # GPLv2 Section 2(a) Modification Notice:
-# Modified on 2026-12-15 by OpenELS project (https://github.com/open-els):
+# Modified on 2026-12-15 by Pkgs.Work ELS / OpenELS (https://github.com/web-casa/pkgswork-els):
 #   1. Added MySQL 5.7 legacy data directory guard (refuses silent irreversible 5.7->8.0
 #      data dictionary upgrade unless OPENELS_ALLOW_LEGACY_UPGRADE=1 is explicitly set).
 #   2. Hardened existing datadir UID/GID ownership handling to avoid blind recursive chown

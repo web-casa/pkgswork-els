@@ -1,7 +1,7 @@
 schema_version: 1
 product_type: postgres
 series: "13"
-org: open-els
+org: web-casa
 image_repo: postgres-compat
 revision: 1
 architectures:

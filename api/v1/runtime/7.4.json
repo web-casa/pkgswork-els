@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
+  "slug": "php-7.4",
   "product_type": "runtime-php",
   "series": "7.4",
   "recipe": "recipes/runtime-php/7.4.yaml",
-  "repository": "ghcr.io/open-els/els-for-php",
+  "repository": "ghcr.io/web-casa/els-for-php",
   "architectures": [
     "linux/amd64",
     "linux/arm64"

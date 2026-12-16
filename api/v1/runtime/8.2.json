@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
+  "slug": "php-8.2",
   "product_type": "runtime-php",
   "series": "8.2",
   "recipe": "recipes/runtime-php/8.2.yaml",
-  "repository": "ghcr.io/open-els/els-for-php",
+  "repository": "ghcr.io/web-casa/els-for-php",
   "architectures": [
     "linux/amd64",
     "linux/arm64"

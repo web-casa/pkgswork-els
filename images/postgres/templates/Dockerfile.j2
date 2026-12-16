@@ -15,8 +15,8 @@ ENV LANG="en_US.utf8" \
 
 LABEL org.opencontainers.image.title="OpenELS PostgreSQL {{ recipe.series }} Compat" \
       org.opencontainers.image.description="Independent community container image packaging AlmaLinux {{ recipe.base_image.el_major }} Full-Life security-maintained PostgreSQL {{ recipe.series }} with postgresql-contrib, EL{{ recipe.base_image.el_major }} OpenSSL {{ recipe.base_image.openssl_series }}.x, and pre-start glibc collation guard. Not affiliated with or endorsed by the PostgreSQL Global Development Group or AlmaLinux OS Foundation." \
-      org.opencontainers.image.url="https://openels.org" \
-      org.opencontainers.image.source="https://github.com/{{ recipe.org }}/openels" \
+      org.opencontainers.image.url="https://pkgs.work/els" \
+      org.opencontainers.image.source="https://github.com/{{ recipe.org }}/pkgswork-els" \
       org.opencontainers.image.version="{{ recipe.tags.immutable }}" \
       org.opencontainers.image.licenses="{{ recipe.licensing.primary_license }}" \
       org.openels.licensing.scope="primary-package; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; 100% Copyleft SRPM archive published in GitHub Releases" \

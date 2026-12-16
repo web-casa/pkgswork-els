@@ -1,7 +1,7 @@
 schema_version: 1
 product_type: redis
 series: "7.0"
-org: open-els
+org: web-casa
 image_repo: redis-compat
 revision: 2
 architectures:

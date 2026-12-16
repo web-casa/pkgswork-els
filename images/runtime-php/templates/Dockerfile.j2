@@ -30,8 +30,8 @@ ENV APACHE_ENVVARS=$APACHE_CONFDIR/envvars
 
 LABEL org.opencontainers.image.title="OpenELS for PHP {{ recipe.series }} ({{ variant }})" \
       org.opencontainers.image.description="Independent community security-patched build (OpenELS for PHP {{ recipe.series }}) from {{ recipe.upstream.provider }} ({{ recipe.upstream.branch }}), drop-in compatible with official {{ recipe.series }}-{{ variant }} container interfaces. Not affiliated with or endorsed by The PHP Group." \
-      org.opencontainers.image.url="https://openels.org" \
-      org.opencontainers.image.source="https://github.com/{{ recipe.org }}/openels" \
+      org.opencontainers.image.url="https://pkgs.work/els" \
+      org.opencontainers.image.source="https://github.com/{{ recipe.org }}/pkgswork-els" \
       org.opencontainers.image.version="{{ immutable_tag }}" \
       org.opencontainers.image.licenses="{{ recipe.licensing.primary_license }}" \
       org.openels.licensing.scope="primary-runtime; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; full-image GPL/LGPL manifest published in GitHub Releases" \
