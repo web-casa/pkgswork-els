@@ -69,6 +69,7 @@ from openels.watch import (
     RuntimePhpWatchResult,
     WatchReport,
     _dla_sort_key,
+    _fetch_ubuntu_usn_oval_index,
     _get_with_retry,
     _parse_ubuntu_cve_release_status,
     _public_headers,
@@ -1328,19 +1329,31 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     # 2. Redundant standalone website/ directory is retired (portal lives in web-casa/pkgswork)
     assert not (repo_root / "website").exists()
 
-    # 3. SSoT documentation consistency across legal, phase2-4 roadmap, and optional local baseline
+    # 3. SSoT documentation consistency across legal, README, workflows, and phase2-4 roadmap
     legal_md = (repo_root / "docs" / "LEGAL_AND_COMPLIANCE.md").read_text(encoding="utf-8")
     phase2_md = (repo_root / "docs" / "PHASE2_4_MULTI_ELS_PLAN.md").read_text(encoding="utf-8")
+    readme_md = (repo_root / "README.md").read_text(encoding="utf-8")
+    release_yml = (repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    pr_verify_yml = (repo_root / ".github" / "workflows" / "pr-verify.yml").read_text(encoding="utf-8")
     assert "ghcr.io/web-casa/els-for-php" in legal_md
     assert "OpenELS for PHP" in legal_md
     assert "https://pkgs.work/els" in legal_md
     assert "https://github.com/web-casa/pkgswork-els" in legal_md
+    assert "### Released Phase 2 Stacks" in legal_md
+    assert "### Planned Phase 3–4 Stacks" in legal_md
     assert "images/mysql/8.0/SOURCE-OFFER.txt" in legal_md
     assert "images/runtime-php/common/SOURCE-OFFER.txt" in legal_md
     assert "PHASE2_4_MULTI_ELS_PLAN.md" in legal_md
     assert "LEGAL_AND_COMPLIANCE.md" in phase2_md
     assert "https://pkgs.work/els" in phase2_md
     assert "https://github.com/web-casa/pkgswork-els" in phase2_md
+    assert "archive-srpms" in readme_md
+    assert "archive-el-srpms" not in readme_md
+    assert "/api/els/v1/" in readme_md
+    # Pin parity: release.yml and pr-verify.yml must reference the exact same multi-arch MySQL QA digest
+    rel_pin = re.search(r'PINNED_MYSQL_QA_IMAGE:\s*"(ghcr\.io/web-casa/mysql-compat@sha256:[0-9a-f]{64})"', release_yml)
+    pr_pin = re.search(r'OPENELS_MYSQL80_IMAGE:\s*"(ghcr\.io/web-casa/mysql-compat@sha256:[0-9a-f]{64})"', pr_verify_yml)
+    assert rel_pin and pr_pin and rel_pin.group(1) == pr_pin.group(1)
     # Never leak local workstation paths into public docs
     assert "/home/" not in phase2_md and "/home/" not in legal_md
 
@@ -2014,19 +2027,42 @@ def test_stage2b1_pi_review_hardening_gpg_decompress_dockerfile_and_srpm_archive
 def test_ubuntu_usn_oval_bulk_cross_check_bz2_bounds_and_xxe_guard(repo_root: Path) -> None:
     import bz2
 
-    # 1. Bounded bz2 decompression enforces size cap and detects truncated streams
+    # 1. Bounded bz2 decompression enforces size cap and distinguishes truncated streams
     payload_bz2 = bz2.compress(b"C" * 2048)
     assert decompress_bounded(payload_bz2, "com.ubuntu.noble.usn.oval.xml.bz2", max_bytes=2048) == b"C" * 2048
     with pytest.raises(ValueError, match="exceeds limit"):
         decompress_bounded(payload_bz2, "com.ubuntu.noble.usn.oval.xml.bz2", max_bytes=1024)
-    with pytest.raises(ValueError, match="truncated|exceeds limit"):
+    with pytest.raises(ValueError, match="Truncated or incomplete bz2 stream"):
         decompress_bounded(payload_bz2[:-6], "com.ubuntu.noble.usn.oval.xml.bz2", max_bytes=4096)
 
-    # 2. XXE DOCTYPE rejection
-    with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
-        parse_ubuntu_usn_oval_xml(b"<?xml version='1.0'?><!DOCTYPE foo><root/>")
+    # 2. Encoding-independent XXE / DOCTYPE / ENTITY rejection (UTF-8, UTF-16LE, UTF-16BE)
+    dtd_text = "<?xml version='1.0'?><!DOCTYPE foo [<!ENTITY x 'boom'>]><root>&x;</root>"
+    for encoded in (
+        dtd_text.encode("utf-8"),
+        dtd_text.encode("utf-16-le"),
+        b"\xff\xfe" + dtd_text.encode("utf-16-le"),
+        b"\xfe\xff" + dtd_text.encode("utf-16-be"),
+    ):
+        with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
+            parse_ubuntu_usn_oval_xml(encoded)
+        with pytest.raises(ValueError, match="DOCTYPE or ENTITY"):
+            parse_almalinux_oval_xml(encoded, {"postgresql-server"})
 
-    # 3. USN OVAL bulk cross-check resolves CVEs without touching slow ubuntu.com per-CVE API
+    # 3. Compressed OVAL download cap enforced before decompression
+    oversized_bz2 = bz2.compress(b"X" * 4096)
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _req: httpx.Response(200, content=oversized_bz2))
+    ) as cap_client:
+        with pytest.raises(ValueError, match="exceeds limit"):
+            _fetch_ubuntu_usn_oval_index(cap_client, "noble", max_compressed_bytes=16)
+
+    # 4. USN OVAL bulk cross-check:
+    #    - CVE-2026-88888: fixed in USN-9532-1 (8.0.46-0ubuntu0.24.04.6) -> verified_fixed
+    #    - CVE-2026-88889: dual USN regression (USN-9530-1 at .4 superseded by USN-9530-2 at .8),
+    #      evaluated_version (.6) is between .4 and .8 -> MUST NOT be verified_fixed (P1-1)
+    #    - CVE-2026-88890: unfixed (fixed only at .9 > .6) -> MUST NOT be verified_fixed
+    #    - CVE-2026-88891: singular "package binary" + var_ref constant_variable -> verified_fixed
+    #    - CVE-2026-88892: absent from OVAL, ubuntu.com times out -> conservative ubuntu_api_unavailable
     fake_usn_oval = b"""<?xml version="1.0" encoding="UTF-8"?>
 <oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5"
                   xmlns:linux="http://oval.mitre.org/XMLSchema/oval-definitions-5#linux">
@@ -2043,6 +2079,50 @@ def test_ubuntu_usn_oval_bulk_cross_check_bz2_bounds_and_xxe_guard(repo_root: Pa
         <criterion test_ref="oval:t:neg" negate="true" />
       </criteria>
     </definition>
+    <definition id="oval:com.ubuntu.noble:def:953010000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9530-1 -- initial incomplete fix</title>
+        <reference source="USN" ref_id="USN-9530-1" />
+        <reference source="CVE" ref_id="CVE-2026-88889" />
+        <advisory><cve priority="high">CVE-2026-88889</cve></advisory>
+      </metadata>
+      <criteria>
+        <criterion test_ref="oval:t:older" />
+      </criteria>
+    </definition>
+    <definition id="oval:com.ubuntu.noble:def:953020000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9530-2 -- regression follow-up fix</title>
+        <reference source="USN" ref_id="USN-9530-2" />
+        <reference source="CVE" ref_id="CVE-2026-88889" />
+        <advisory><cve priority="high">CVE-2026-88889</cve></advisory>
+      </metadata>
+      <criteria>
+        <criterion test_ref="oval:t:newer" />
+      </criteria>
+    </definition>
+    <definition id="oval:com.ubuntu.noble:def:953310000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9533-1 -- newer unfixed advisory</title>
+        <reference source="USN" ref_id="USN-9533-1" />
+        <reference source="CVE" ref_id="CVE-2026-88890" />
+        <advisory><cve priority="medium">CVE-2026-88890</cve></advisory>
+      </metadata>
+      <criteria>
+        <criterion test_ref="oval:t:unfixed" />
+      </criteria>
+    </definition>
+    <definition id="oval:com.ubuntu.noble:def:953410000000" class="patch" version="1">
+      <metadata>
+        <title>USN-9534-1 -- singular binary + var_ref</title>
+        <reference source="USN" ref_id="USN-9534-1" />
+        <reference source="CVE" ref_id="CVE-2026-88891" />
+        <advisory><cve priority="low">CVE-2026-88891</cve></advisory>
+      </metadata>
+      <criteria>
+        <criterion test_ref="oval:t:varref" />
+      </criteria>
+    </definition>
   </definitions>
   <tests>
     <linux:dpkginfo_test id="oval:t:fixed">
@@ -2053,13 +2133,46 @@ def test_ubuntu_usn_oval_bulk_cross_check_bz2_bounds_and_xxe_guard(repo_root: Pa
       <linux:object object_ref="oval:o:mysql" />
       <linux:state state_ref="oval:s:future" />
     </linux:dpkginfo_test>
+    <linux:dpkginfo_test id="oval:t:older">
+      <linux:object object_ref="oval:o:mysql" />
+      <linux:state state_ref="oval:s:older" />
+    </linux:dpkginfo_test>
+    <linux:dpkginfo_test id="oval:t:newer">
+      <linux:object object_ref="oval:o:mysql" />
+      <linux:state state_ref="oval:s:newer" />
+    </linux:dpkginfo_test>
+    <linux:dpkginfo_test id="oval:t:unfixed">
+      <linux:object object_ref="oval:o:mysql" />
+      <linux:state state_ref="oval:s:unfixed" />
+    </linux:dpkginfo_test>
+    <linux:dpkginfo_test id="oval:t:varref">
+      <linux:object object_ref="oval:o:singular" />
+      <linux:state state_ref="oval:s:fixed" />
+    </linux:dpkginfo_test>
   </tests>
   <objects>
     <linux:dpkginfo_object id="oval:o:mysql" comment="The 'mysql-8.0' package binaries" />
+    <linux:dpkginfo_object id="oval:o:singular" comment="The 'mysql-8.0' package binary.">
+      <linux:name var_ref="oval:var:mysql_bins" />
+    </linux:dpkginfo_object>
   </objects>
+  <variables>
+    <constant_variable id="oval:var:mysql_bins" datatype="string" version="1" comment="bins">
+      <value>mysql-server-8.0</value>
+    </constant_variable>
+  </variables>
   <states>
+    <linux:dpkginfo_state id="oval:s:older">
+      <linux:evr operation="less than">8.0.46-0ubuntu0.24.04.4</linux:evr>
+    </linux:dpkginfo_state>
     <linux:dpkginfo_state id="oval:s:fixed">
       <linux:evr operation="less than">8.0.46-0ubuntu0.24.04.6</linux:evr>
+    </linux:dpkginfo_state>
+    <linux:dpkginfo_state id="oval:s:newer">
+      <linux:evr operation="less than">8.0.46-0ubuntu0.24.04.8</linux:evr>
+    </linux:dpkginfo_state>
+    <linux:dpkginfo_state id="oval:s:unfixed">
+      <linux:evr operation="less than">8.0.46-0ubuntu0.24.04.9</linux:evr>
     </linux:dpkginfo_state>
     <linux:dpkginfo_state id="oval:s:future">
       <linux:evr operation="less than">8.0.46-0ubuntu0.24.04.99</linux:evr>
@@ -2068,22 +2181,32 @@ def test_ubuntu_usn_oval_bulk_cross_check_bz2_bounds_and_xxe_guard(repo_root: Pa
 </oval_definitions>"""
     fake_usn_oval_bz2 = bz2.compress(fake_usn_oval)
 
+    # Verify var_ref binary package name is also indexed alongside singular comment source name
+    parsed_idx = parse_ubuntu_usn_oval_xml(fake_usn_oval)
+    assert ("mysql-server-8.0", "CVE-2026-88891") in parsed_idx
+    assert ("mysql-8.0", "CVE-2026-88891") in parsed_idx
+
     recipe = load_recipe(repo_root / "recipes/mysql/8.0.yaml")
     assert isinstance(recipe, MysqlRecipe)
     fake_changelog = (
         "mysql-8.0 (8.0.46-0ubuntu0.24.04.6) noble-security; urgency=medium\n\n"
-        "  * SECURITY UPDATE: fix CVE-2026-88888\n\n"
+        "  * SECURITY UPDATE: fix CVE-2026-88888, CVE-2026-88889, CVE-2026-88890, CVE-2026-88891, CVE-2026-88892\n\n"
         " -- Ubuntu Security Team <security@ubuntu.com>  Mon, 15 Dec 2026 12:00:00 +0000\n\n"
         "mysql-8.0 (8.0.46-0ubuntu0.24.04.2) noble-security; urgency=medium\n\n"
         "  * Pre-EOL baseline\n"
     )
+
+    ubuntu_fallback_calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "changelogs.ubuntu.com":
             return httpx.Response(200, text=fake_changelog)
         if request.url.host == "security-metadata.canonical.com":
             return httpx.Response(200, content=fake_usn_oval_bz2)
-        raise AssertionError(f"Should never call slow ubuntu.com when USN OVAL covers CVE: {request.url}")
+        if request.url.host == "ubuntu.com":
+            ubuntu_fallback_calls.append(request.url.path)
+            raise httpx.ReadTimeout("simulated slow ubuntu.com")
+        raise AssertionError(f"Unexpected host: {request.url}")
 
     oval_cache: dict = {}
     with httpx.Client(transport=httpx.MockTransport(handler)) as c:
@@ -2095,7 +2218,20 @@ def test_ubuntu_usn_oval_bulk_cross_check_bz2_bounds_and_xxe_guard(repo_root: Pa
             pinned_only=True,
             ubuntu_usn_oval_cache=oval_cache,
         )
-    assert res.verified_fixed_cves == ["CVE-2026-88888"]
+    assert res.verified_fixed_cves == ["CVE-2026-88888", "CVE-2026-88891"]
     assert "source=canonical_usn_oval" in res.canonical_cve_cross_check["CVE-2026-88888"]
     assert "USN-9532-1" in res.canonical_cve_cross_check["CVE-2026-88888"]
+    # Dual-USN regression: MUST report highest fixed_version (.8), verified_fixed=false, and superseded_older_notices
+    assert "fixed_version=8.0.46-0ubuntu0.24.04.8" in res.canonical_cve_cross_check["CVE-2026-88889"]
+    assert "verified_fixed=false" in res.canonical_cve_cross_check["CVE-2026-88889"]
+    assert "superseded_older_notices=USN-9530-1" in res.canonical_cve_cross_check["CVE-2026-88889"]
+    # Unfixed CVE
+    assert "fixed_version=8.0.46-0ubuntu0.24.04.9" in res.canonical_cve_cross_check["CVE-2026-88890"]
+    assert "verified_fixed=false" in res.canonical_cve_cross_check["CVE-2026-88890"]
+    # OVAL miss conservatively falls back to ubuntu.com and fails closed on timeout
+    assert ubuntu_fallback_calls == [
+        "/security/cves/CVE-2026-88892.json",
+        "/security/cves/CVE-2026-88892.json",
+    ]
+    assert "ubuntu_api_unavailable (ReadTimeout)" in res.canonical_cve_cross_check["CVE-2026-88892"]
     assert "noble" in oval_cache

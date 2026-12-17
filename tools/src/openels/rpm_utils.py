@@ -4,6 +4,7 @@ import bz2
 import lzma
 import re
 import xml.etree.ElementTree as ET
+import xml.parsers.expat as expat
 import zlib
 from dataclasses import dataclass
 
@@ -62,7 +63,7 @@ def decompress_bounded(
     *,
     max_bytes: int = DEFAULT_MAX_DECOMPRESSED_BYTES,
 ) -> bytes:
-    """Decompress .gz / .xz / raw XML repodata while enforcing a strict maximum output byte cap."""
+    """Decompress .gz / .xz / .bz2 / raw XML repodata while enforcing a strict maximum output byte cap."""
     if href.endswith(".gz"):
         decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
         out = decomp.decompress(data, max_bytes + 1)
@@ -77,8 +78,12 @@ def decompress_bounded(
     if href.endswith(".xz"):
         decomp_xz = lzma.LZMADecompressor()
         out = decomp_xz.decompress(data, max_length=max_bytes + 1)
-        if len(out) > max_bytes or not decomp_xz.eof:
+        if len(out) > max_bytes:
             raise ValueError(f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes")
+        if not decomp_xz.eof:
+            if decomp_xz.decompress(b"", max_length=1):
+                raise ValueError(f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes")
+            raise ValueError(f"Truncated or incomplete xz stream for {href!r}")
         return out
     if href.endswith(".bz2"):
         decomp_bz2 = bz2.BZ2Decompressor()
@@ -86,9 +91,9 @@ def decompress_bounded(
         if len(out) > max_bytes:
             raise ValueError(f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes")
         if not decomp_bz2.eof:
-            raise ValueError(
-                f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes or is truncated"
-            )
+            if decomp_bz2.decompress(b"", max_length=1):
+                raise ValueError(f"Decompressed payload for {href!r} exceeds limit of {max_bytes} bytes")
+            raise ValueError(f"Truncated or incomplete bz2 stream for {href!r}")
         return out
     if href.endswith(".xml"):
         if len(data) > max_bytes:
@@ -97,10 +102,22 @@ def decompress_bounded(
     raise RuntimeError(f"Unsupported repodata compression format: {href!r}")
 
 
+def _reject_xml_dtd(*_args: object, **_kwargs: object) -> None:
+    raise ValueError("Refusing XML payload containing DOCTYPE or ENTITY declarations")
+
+
 def _safe_xml_fromstring(xml_bytes: bytes) -> ET.Element:
-    """Parse XML bytes after rejecting DOCTYPE/ENTITY declarations across the full buffer."""
+    """Parse XML bytes after rejecting DOCTYPE/ENTITY declarations across any encoding (UTF-8/UTF-16/etc.)."""
     if _XML_FORBIDDEN_ENTITY_RE.search(xml_bytes):
         raise ValueError("Refusing XML payload containing DOCTYPE or ENTITY declarations")
+    # Encoding-independent Expat DTD/entity guard (catches UTF-16LE/BE, BOM-less UTF-16, ISO-8859-1, etc.)
+    guard = expat.ParserCreate()
+    guard.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    guard.StartDoctypeDeclHandler = _reject_xml_dtd
+    guard.EntityDeclHandler = _reject_xml_dtd
+    guard.UnparsedEntityDeclHandler = _reject_xml_dtd
+    guard.ExternalEntityRefHandler = _reject_xml_dtd
+    guard.Parse(xml_bytes, True)
     return ET.fromstring(xml_bytes)
 
 

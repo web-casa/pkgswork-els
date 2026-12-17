@@ -4,6 +4,7 @@ import hashlib
 import lzma
 import os
 import re
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from functools import cmp_to_key
@@ -629,23 +630,117 @@ def _parse_ubuntu_cve_release_status(
 
 
 UbuntuUsnOvalIndex = dict[tuple[str, str], list[tuple[tuple[str, ...], str, str]]]
-_UBUNTU_OVAL_OBJ_SRC_RE = re.compile(r"The '([a-z0-9][a-z0-9.+_-]*)' package binaries")
+_UBUNTU_OVAL_OBJ_SRC_RE = re.compile(r"The '([a-z0-9][a-z0-9.+_-]*)' package binar(?:y|ies)")
+_UBUNTU_OVAL_PKG_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.+-]*$")
+MAX_UBUNTU_OVAL_COMPRESSED_BYTES = 32 * 1024 * 1024
+MAX_UBUNTU_OVAL_DECOMPRESSED_BYTES = 64 * 1024 * 1024
+
+
+def _get_bytes_bounded(
+    client: httpx.Client,
+    url: str,
+    *,
+    max_bytes: int,
+    retries: int = 4,
+    allowed_hosts: frozenset[str] | None = None,
+    max_redirects: int = MAX_SAFE_REDIRECTS,
+) -> bytes:
+    """Stream-download a binary payload with strict redirect allowlisting and a hard byte cap."""
+    if allowed_hosts is not None:
+        validate_strict_https_url(url, allowed_hosts, "upstream URL")
+    last_exc: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            current_url = url
+            for _ in range(max_redirects + 1):
+                with client.stream("GET", current_url, follow_redirects=False) as resp:
+                    if allowed_hosts is not None:
+                        validate_strict_https_url(str(resp.url), allowed_hosts, "upstream response URL")
+                    if resp.is_redirect:
+                        loc = resp.headers.get("location")
+                        if not loc:
+                            raise RuntimeError(f"Redirect response from {current_url} missing Location header")
+                        next_url = urljoin(current_url, loc)
+                        if allowed_hosts is not None:
+                            validate_strict_https_url(next_url, allowed_hosts, "upstream redirect URL")
+                        else:
+                            parsed = urlparse(next_url)
+                            if parsed.scheme != "https" or parsed.port not in (None, 443) or parsed.username or parsed.password:
+                                raise ValueError(f"Disallowed redirect target: {next_url!r}")
+                        current_url = next_url
+                        continue
+                    if resp.status_code >= 500 and attempt < retries:
+                        time.sleep(2 * attempt)
+                        break
+                    resp.raise_for_status()
+                    cl_header = resp.headers.get("content-length")
+                    if cl_header and cl_header.isdigit() and int(cl_header) > max_bytes:
+                        raise ValueError(
+                            f"Compressed payload from {current_url!r} exceeds limit of {max_bytes} bytes"
+                        )
+                    chunks: list[bytes] = []
+                    total = 0
+                    for chunk in resp.iter_bytes():
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise ValueError(
+                                f"Compressed payload from {current_url!r} exceeds limit of {max_bytes} bytes"
+                            )
+                        chunks.append(chunk)
+                    return b"".join(chunks)
+            else:
+                raise RuntimeError(f"Exceeded max safe redirects ({max_redirects}) for {url}")
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_exc = exc
+            if attempt < retries:
+                time.sleep(2 * attempt)
+                continue
+            raise
+    assert last_exc is not None
+    raise last_exc
 
 
 def parse_ubuntu_usn_oval_xml(xml_bytes: bytes) -> UbuntuUsnOvalIndex:
-    """Parse Canonical static USN OVAL XML into (source_pkg, cve_id) -> [(usns, fixed_evr, priority)]."""
+    """Parse Canonical static USN OVAL XML into (pkg_name, cve_id) -> [(usns, fixed_evr, priority)]."""
     root = _safe_xml_fromstring(xml_bytes)
     ns = {
         "o": "http://oval.mitre.org/XMLSchema/oval-definitions-5",
         "l": "http://oval.mitre.org/XMLSchema/oval-definitions-5#linux",
     }
 
-    obj_source: dict[str, str] = {}
+    const_vars: dict[str, list[str]] = {}
+    for cv in root.findall(".//o:constant_variable", ns):
+        vid = cv.attrib.get("id", "").strip()
+        if not vid:
+            continue
+        vals = [
+            v.text.strip()
+            for v in cv.findall("o:value", ns)
+            if v.text and _UBUNTU_OVAL_PKG_NAME_RE.match(v.text.strip())
+        ]
+        if vals:
+            const_vars[vid] = vals
+
+    obj_names: dict[str, set[str]] = {}
     for obj in root.findall(".//l:dpkginfo_object", ns):
         oid = obj.attrib.get("id", "").strip()
+        if not oid:
+            continue
+        names: set[str] = set()
         m = _UBUNTU_OVAL_OBJ_SRC_RE.search(obj.attrib.get("comment", ""))
-        if oid and m:
-            obj_source[oid] = m.group(1)
+        if m:
+            names.add(m.group(1))
+        name_el = obj.find("l:name", ns)
+        if name_el is not None:
+            vref = name_el.attrib.get("var_ref", "").strip()
+            if vref and vref in const_vars:
+                names.update(const_vars[vref])
+            elif name_el.text:
+                cand = name_el.text.strip()
+                if _UBUNTU_OVAL_PKG_NAME_RE.match(cand):
+                    names.add(cand)
+        if names:
+            obj_names[oid] = names
 
     state_evr: dict[str, str] = {}
     for st in root.findall(".//l:dpkginfo_state", ns):
@@ -661,17 +756,17 @@ def parse_ubuntu_usn_oval_xml(xml_bytes: bytes) -> UbuntuUsnOvalIndex:
             if SAFE_PKG_VER_RE.match(evr_text):
                 state_evr[sid] = evr_text
 
-    test_info: dict[str, tuple[str, str]] = {}
+    test_info: dict[str, tuple[tuple[str, ...], str]] = {}
     for tst in root.findall(".//l:dpkginfo_test", ns):
         tid = tst.attrib.get("id", "").strip()
         oel = tst.find("l:object", ns)
         sel = tst.find("l:state", ns)
         if not tid or oel is None or sel is None:
             continue
-        src = obj_source.get(oel.attrib.get("object_ref", "").strip())
+        names = obj_names.get(oel.attrib.get("object_ref", "").strip())
         evr = state_evr.get(sel.attrib.get("state_ref", "").strip())
-        if src and evr:
-            test_info[tid] = (src, evr)
+        if names and evr:
+            test_info[tid] = (tuple(sorted(names)), evr)
 
     index: UbuntuUsnOvalIndex = {}
     for defn in root.findall(".//o:definition", ns):
@@ -710,11 +805,16 @@ def parse_ubuntu_usn_oval_xml(xml_bytes: bytes) -> UbuntuUsnOvalIndex:
                 continue
             info = test_info.get(crit.attrib.get("test_ref", "").strip())
             if info:
-                matched_pairs.add(info)
+                names_tuple, evr = info
+                for pkg_name in names_tuple:
+                    matched_pairs.add((pkg_name, evr))
 
-        for src, evr in sorted(matched_pairs):
+        for pkg_name, evr in sorted(matched_pairs):
             for cve in cves:
-                index.setdefault((src, cve), []).append((usns, evr, prio_by_cve.get(cve, "unknown")))
+                entry = (usns, evr, prio_by_cve.get(cve, "unknown"))
+                bucket = index.setdefault((pkg_name, cve), [])
+                if entry not in bucket:
+                    bucket.append(entry)
 
     return index
 
@@ -723,16 +823,24 @@ def _fetch_ubuntu_usn_oval_index(
     public_client: httpx.Client,
     series: str,
     cache: dict[str, UbuntuUsnOvalIndex] | None = None,
+    *,
+    max_compressed_bytes: int = MAX_UBUNTU_OVAL_COMPRESSED_BYTES,
+    max_decompressed_bytes: int = MAX_UBUNTU_OVAL_DECOMPRESSED_BYTES,
 ) -> UbuntuUsnOvalIndex:
     if cache is not None and series in cache:
         return cache[series]
     oval_url = f"https://security-metadata.canonical.com/oval/com.ubuntu.{series}.usn.oval.xml.bz2"
-    resp = _get_with_retry(
+    raw_bz2 = _get_bytes_bounded(
         public_client,
         oval_url,
+        max_bytes=max_compressed_bytes,
         allowed_hosts=ALLOWED_UBUNTU_OVAL_HOSTS,
     )
-    xml_bytes = decompress_bounded(resp.content, f"com.ubuntu.{series}.usn.oval.xml.bz2")
+    xml_bytes = decompress_bounded(
+        raw_bz2,
+        f"com.ubuntu.{series}.usn.oval.xml.bz2",
+        max_bytes=max_decompressed_bytes,
+    )
     parsed = parse_ubuntu_usn_oval_xml(xml_bytes)
     if cache is not None:
         cache[series] = parsed
@@ -875,30 +983,45 @@ def watch_mysql_recipe(
             public_client, up.series, cache=ubuntu_usn_oval_cache
         )
 
+    oval_misses: list[str] = []
     for cve in check_slice:
         oval_entries = oval_index.get((up.source_name, cve)) if oval_index is not None else None
         if oval_entries:
-            # Evaluate every USN entry for (source_name, cve) using Debian version ordering
+            # Evaluate strictly against the HIGHEST required fixed_evr across all USN entries
+            # for (source_name, cve) so superseded/regressed older USNs never cause
+            # false-negative suppression in OpenVEX.
             sorted_entries = sorted(
                 oval_entries,
                 key=cmp_to_key(lambda a, b: compare_deb_versions(a[1], b[1])),
             )
-            matching_fixed = [
-                ent for ent in sorted_entries if compare_deb_versions(evaluated_version, ent[1]) >= 0
-            ]
-            chosen = matching_fixed[0] if matching_fixed else sorted_entries[0]
-            usns, fixed_ver, prio = chosen
-            is_fixed = bool(matching_fixed)
+            _latest_usns, latest_fixed_ver, latest_prio = sorted_entries[-1]
+            is_fixed = compare_deb_versions(evaluated_version, latest_fixed_ver) >= 0
             if is_fixed:
                 verified_fixed.append(cve)
             all_usns = sorted({u for ent in sorted_entries for u in ent[0]})
+            satisfied_older = sorted(
+                {
+                    u
+                    for ent in sorted_entries[:-1]
+                    if compare_deb_versions(evaluated_version, ent[1]) >= 0
+                    for u in ent[0]
+                }
+            )
+            extra_note = (
+                f" superseded_older_notices={','.join(satisfied_older[:3])}"
+                if (not is_fixed and satisfied_older)
+                else ""
+            )
             cross_check[cve] = (
                 f"source=canonical_usn_oval release={up.series} evaluated_version={evaluated_version} "
-                f"release_status=released fixed_version={fixed_ver} "
-                f"verified_fixed={str(is_fixed).lower()} priority={prio} "
-                f"notices={','.join(all_usns[:3])}"
+                f"release_status=released fixed_version={latest_fixed_ver} "
+                f"verified_fixed={str(is_fixed).lower()} priority={latest_prio} "
+                f"notices={','.join(all_usns[:3])}{extra_note}"
             )
             continue
+
+        if oval_index is not None:
+            oval_misses.append(cve)
 
         # Fallback to per-CVE Ubuntu Security API ONLY for CVEs absent from static USN OVAL
         try:
@@ -938,6 +1061,14 @@ def watch_mysql_recipe(
             )
         else:
             cross_check[cve] = f"HTTP {r.status_code}"
+
+    if oval_misses:
+        sample = ", ".join(oval_misses[:5])
+        print(
+            f"[openels.watch] warning: {len(oval_misses)}/{len(check_slice)} CVE(s) for "
+            f"{up.source_name} ({up.series}) absent from Canonical USN OVAL, fell back to ubuntu.com ({sample})",
+            file=sys.stderr,
+        )
 
     return MysqlWatchResult(
         recipe_path=recipe_rel_path,

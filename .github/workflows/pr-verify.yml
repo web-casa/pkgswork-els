@@ -435,6 +435,7 @@ jobs:
         if: matrix.stack_type == 'runtime-php'
         env:
           SERIES: ${{ matrix.series }}
+          TARGET_ARCH: ${{ matrix.arch }}
           OPENELS_PHP_SERIES: ${{ matrix.series }}
           OPENELS_PHP_VARIANTS: cli,fpm,apache
           # Pinned by immutable multi-arch digest (verified ghcr.io/web-casa/mysql-compat:8.0.46-ubuntu24.04.6-r2)
@@ -452,4 +453,5 @@ jobs:
             [ "${attempt}" -lt 4 ] || exit 1
             sleep $((attempt * 3))
           done
+          test "$(docker inspect -f '{{.Architecture}}' "${OPENELS_MYSQL80_IMAGE}")" = "${TARGET_ARCH}"
           uv run --project tools pytest -v -m container tests/test_runtime_php_container.py

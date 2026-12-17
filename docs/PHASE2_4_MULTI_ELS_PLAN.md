@@ -44,7 +44,7 @@ Phase 2–4 将这套供应链体系**受控复制**到更多高价值 EOL 基�
      - 因此，OpenSSL 3.5 默认协商的 **`X25519MLKEM768`（基于 ML-KEM-768）可在通信双方均支持时有效缓解公网“先窃取、后解密（HNDL）”密钥交换风险，但其本身不构成 CNSA 2.0 合规**；同时证书与签名在全网 PKI 切换前仍多为经典算法，且 FIPS 模式下对混合 KEM / PQC provider 的支持仍需按发行版 FIPS 认证范围实测确认。
 2. **OpenSSL 1.1.1 / 3.0 不会获得发行版原生 PQC 回移植**：
    - OpenSSL 1.1.1 已于 `2023-09-11` EOL，OpenSSL 3.0 已于 `2026-09-07` EOL。
-   - Ubuntu 24.04 `noble/main`（`3.0.13-0ubuntu3.18`，免费至 `2029-06`）、Debian 12 LTS（`3.0.20-1~deb12u2`，best-effort 至 `2028-06`）与 AlmaLinux 8 BaseOS（`1.1.1k-19.el8_10`，免费至 `2029-05-31`）**只回移植经典安全 CVE 修复，不回移植 ML-KEM / ML-DSA**。
+   - Ubuntu 24.04 `noble/main`（`3.0.13-0ubuntu3.18`，免费至 `2029-05`）、Debian 12 LTS（`3.0.20-1~deb12u2`，best-effort 至 `2028-06`）与 AlmaLinux 8 BaseOS（`1.1.1k-19.el8_10`，免费至 `2029-05-31`）**只回移植经典安全 CVE 修复，不回移植 ML-KEM / ML-DSA**。
    - **发行版上游动向核验**：RHEL 9 / AlmaLinux 9 已从 **EL9.7（`2025-11`，OpenSSL `3.5.1`）起提前将基础 OpenSSL 从 3.0 rebase 至 3.5 系列**（当前 EL9.9 经 `ALSA-2026:111466` 于 `2026-12-10` 更新至 `openssl-3.5.10-1.el9_9`）；Debian 13 (`trixie`, `3.5.7`) 与 Ubuntu 26.04 (`resolute`, `3.5.5`) 也已全面进入 OpenSSL 3.5 系列。
 
 ### 2.2 企业真实落地策略：外紧内缓的分层架构
@@ -59,7 +59,7 @@ Phase 2–4 将这套供应链体系**受控复制**到更多高价值 EOL 基�
 3. **OpenSSL 1.1.1 / 3.0 降级为 Wave 3B 严格受限独立镜像（严禁作公共基础层）**：
    - **唯一允许的免费公开补丁源**（严格排除 Freexian 商业 ELTS）：
      - `OpenSSL 1.1.1`：**AlmaLinux 8 `baseos`（`openssl-1.1.1k` SRPM，免费公开至 `2029-05-31`）**；
-     - `OpenSSL 3.0`：**Ubuntu 24.04 `noble/main`（`openssl 3.0.13` 源码包，免费公开至 `2029-06`）**。
+     - `OpenSSL 3.0`：**Ubuntu 24.04 `noble/main`（`openssl 3.0.13` 源码包，免费公开至 `2029-05`）**。
    - **单一 OpenSSL ABI 红线**：`openssl-compat` 仅作为独立诊断/遗留静态运行镜像提供，**严禁被其他 OpenELS 应用栈作为基础层复用**；任何包含独立前缀 `/opt/openels/openssl/<ver>` 的镜像必须在 G3 门禁中执行 `ldd`/`readelf` 断言，确保同一进程绝不混链 `libssl.so.1.1` 与 `libssl.so.3`。
    - 镜像元数据与文档挂出高危红字边界提示：**不支持 ML-KEM/ML-DSA 后量子加密，不可直接用于公网高敏流量终结；仅限隔离内网遗留二进制退场过渡**。
 
@@ -90,7 +90,7 @@ flowchart LR
 | 波次 | 产品与版本 | 官方 EOL | 实证公开上游（2026-12-16 实时核查） | 上游保障等级与维护终点 | 构建范式 | GHCR 仓库与浮动标签 | 系统 OpenSSL 层 | 架构 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Stage 2A** | **OpenELS for PHP 8.2** | `2026-12-31` | `remicollet/php-src-security`（2027-01 分支开出后切换）+ Debian 12 `bookworm-security` (`8.2.36-1~deb12u1`) 交叉核验 | 社区活跃维护 + Debian LTS `best-effort` 至 `2028-06-30` | **范式 B**（复用） | `ghcr.io/web-casa/els-for-php:8.2-{cli,fpm,apache}` | Debian 12 OpenSSL `3.0.x`（原生支持） | `amd64` + `arm64` |
-| **Stage 2A** | **Nginx 1.24** | `2025-04` | Ubuntu 24.04 `noble/main`（`1.24.0-2ubuntu7.23`，Security 源活跃） | **Canonical Standard Support 至 `2029-06`** | **范式 A-DEB**（复用） | `ghcr.io/web-casa/nginx-compat:1.24` | Ubuntu 24.04 OpenSSL `3.0.x` *(加注公网 PQC 提示)* | `amd64` + `arm64` |
+| **Stage 2A** | **Nginx 1.24** | `2025-04` | Ubuntu 24.04 `noble/main`（`1.24.0-2ubuntu7.23`，Security 源活跃） | **Canonical Standard Support 至 `2029-05`** | **范式 A-DEB**（复用） | `ghcr.io/web-casa/nginx-compat:1.24` | Ubuntu 24.04 OpenSSL `3.0.x` *(加注公网 PQC 提示)* | `amd64` + `arm64` |
 | **Stage 2A** | **Redis 7.0** *(BSD-3)* | 已 EOL | Debian 12 `bookworm-security`（`5:7.0.15-1~deb12u10`，DLA 持续更新） | **Debian 12 LTS `best-effort` 至 `2028-06-30`** *(纳入未支持清单监控)* | **范式 A-DEB**（扩展） | `ghcr.io/web-casa/redis-compat:7.0` | Debian 12 OpenSSL `3.0.x` | `amd64` + `arm64` |
 | **Stage 2B-1** | **PostgreSQL 13** | `2025-11-13` | AlmaLinux 9 `appstream` 非模块 Full-Life RPM（`postgresql-13.23-11.el9_9`，`2026-12-02`） | **RHEL/AlmaLinux 9 Full-Life 至 `2032-05-31`** | **范式 A-EL**（新建） | `ghcr.io/web-casa/postgres-compat:13` | **EL9 OpenSSL `3.5.x`** *(支持 `X25519MLKEM768`)* | `amd64` + `arm64` |
 | **Stage 2B-2** | **PostgreSQL 12** | `2024-11-14` | AlmaLinux 8 `appstream` 模块流 `postgresql:12`（`postgresql-12.22-13.el8`，`2026-12-02`） | **RHEL/AlmaLinux 8 Full-Life 至 `2029-05-31`** | **范式 A-EL**（复用） | `ghcr.io/web-casa/postgres-compat:12` | EL8 OpenSSL `1.1.1k` | `amd64` + `arm64` |
@@ -104,7 +104,7 @@ flowchart LR
 
 - **Wave 3（按需/窄场景）**：
   - `ghcr.io/web-casa/nginx-compat:1.26`（Debian 13 `trixie` 至 `2030-06` 或 AlmaLinux 10 `appstream` 至 `2035-05`，OpenSSL `3.5.x`，承接公网混合 PQC 反向代理需求）。
-  - `ghcr.io/web-casa/ruby-compat:3.2`（Ubuntu 24.04 `noble/main` `3.2.3-1ubuntu0.24.04.9`，至 `2029-06`，按社区需求开启）。
+  - `ghcr.io/web-casa/ruby-compat:3.2`（Ubuntu 24.04 `noble/main` `3.2.3-1ubuntu0.24.04.9`，至 `2029-05`，按社区需求开启）。
   - `ghcr.io/web-casa/openssl-compat:{1.1.1,3.0}`（严格独立镜像 + 免费公开 EL8/Ubuntu 24.04 源 + 单一 ABI 断言 + 强红字 PQC 声明）。
   - `OpenELS for PHP 7.2 / 7.3`（按需开启，需独立验证 OpenSSL 3 补丁）。
 - **Wave 4（2027 H2 – 2028 日历雷达，仅接入 `openels watch` 预警）**：

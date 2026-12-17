@@ -20,7 +20,7 @@ LABEL org.opencontainers.image.title="OpenELS Nginx 1.24 Compat" \
       org.openels.upstream.provider="Canonical Ubuntu 24.04 LTS (noble/main)" \
       org.openels.upstream.snapshot="20261215T120000Z" \
       org.openels.upstream.package="nginx=1.24.0-2ubuntu7.23" \
-      org.openels.upstream.support-until="2029-06" \
+      org.openels.upstream.support-until="2029-05" \
       org.openels.security.pqc-note="Ubuntu 24.04 OpenSSL 3.0.x (classical TLS 1.3 only; no NIST ML-KEM/ML-DSA). Terminate public PQC-sensitive traffic behind an OpenSSL 3.5+ edge."
 
 RUN set -eux; \

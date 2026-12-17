@@ -18,8 +18,8 @@ base_image:
 
 upstream:
   provider: "Canonical Ubuntu 24.04 LTS (noble/main)"
-  maintenance_note: "Canonical security maintenance (Standard Support through 2029-06); not Oracle official support."
-  support_until: "2029-06"
+  maintenance_note: "Canonical security maintenance (Standard Support through 2029-05); not Oracle official support."
+  support_until: "2029-05"
   source_name: "mysql-8.0"
   series: "noble"
   pocket: "Security"

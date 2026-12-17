@@ -19,7 +19,7 @@ LABEL org.opencontainers.image.title="OpenELS MySQL 8.0 Compat" \
       org.openels.upstream.provider="Canonical Ubuntu 24.04 LTS (noble/main)" \
       org.openels.upstream.snapshot="20261214T120000Z" \
       org.openels.upstream.package="mysql-server-8.0=8.0.46-0ubuntu0.24.04.6" \
-      org.openels.upstream.support-until="2029-06"
+      org.openels.upstream.support-until="2029-05"
 
 RUN set -eux; \
     # 1. Pre-create fixed UID/GID 999 matching official docker-library/mysql

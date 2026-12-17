@@ -11,10 +11,10 @@
 
 | Stack | Floating Tags | Immutable Tags (Recommended for Prod) | Upstream Security Source | Architectures |
 | --- | --- | --- | --- | --- |
-| **MySQL 8.0** *(compatible)* | `ghcr.io/web-casa/mysql-compat:8.0`<br>`ghcr.io/web-casa/mysql-compat:8.0-ubuntu24.04` | `ghcr.io/web-casa/mysql-compat:8.0.46-ubuntu24.04.6-r2` | Canonical Ubuntu 24.04 LTS (`noble/main`, Standard Support through `2029-06`) | `linux/amd64`, `linux/arm64` |
+| **MySQL 8.0** *(compatible)* | `ghcr.io/web-casa/mysql-compat:8.0`<br>`ghcr.io/web-casa/mysql-compat:8.0-ubuntu24.04` | `ghcr.io/web-casa/mysql-compat:8.0.46-ubuntu24.04.6-r2` | Canonical Ubuntu 24.04 LTS (`noble/main`, Standard Support through `2029-05`) | `linux/amd64`, `linux/arm64` |
 | **PostgreSQL 13** *(compatible)* | `ghcr.io/web-casa/postgres-compat:13`<br>`ghcr.io/web-casa/postgres-compat:13.23` | `ghcr.io/web-casa/postgres-compat:13.23-11.el9_9-r1` | AlmaLinux 9 Full-Life `appstream` RPM (`postgresql-13.23-11.el9_9`, through `2032-05-31`, OpenSSL `3.5.x`) | `linux/amd64`, `linux/arm64` |
 | **Redis 7.0** *(BSD-3-Clause)* | `ghcr.io/web-casa/redis-compat:7.0`<br>`ghcr.io/web-casa/redis-compat:7.0-bookworm` | `ghcr.io/web-casa/redis-compat:7.0.15-deb12u10-r2` | Debian 12 LTS `bookworm-security` (`best_effort` through `2028-06-30`) | `linux/amd64`, `linux/arm64` |
-| **Nginx 1.24** *(compatible)* | `ghcr.io/web-casa/nginx-compat:1.24`<br>`ghcr.io/web-casa/nginx-compat:1.24-ubuntu24.04` | `ghcr.io/web-casa/nginx-compat:1.24.0-2ubuntu7.23-r1` | Canonical Ubuntu 24.04 LTS (`noble/main`, Standard Support through `2029-06`) | `linux/amd64`, `linux/arm64` |
+| **Nginx 1.24** *(compatible)* | `ghcr.io/web-casa/nginx-compat:1.24`<br>`ghcr.io/web-casa/nginx-compat:1.24-ubuntu24.04` | `ghcr.io/web-casa/nginx-compat:1.24.0-2ubuntu7.23-r1` | Canonical Ubuntu 24.04 LTS (`noble/main`, Standard Support through `2029-05`) | `linux/amd64`, `linux/arm64` |
 | **OpenELS for PHP 8.2** | `ghcr.io/web-casa/els-for-php:8.2-{cli,fpm,apache}` | `ghcr.io/web-casa/els-for-php:8.2.36-sec20261117-{cli,fpm,apache}-r2` | `php/php-src` (`PHP-8.2`, switching to `remicollet/php-src-security` post-EOL, native OpenSSL 3) | `linux/amd64`, `linux/arm64` |
 | **OpenELS for PHP 8.1** | `ghcr.io/web-casa/els-for-php:8.1-{cli,fpm,apache}` | `ghcr.io/web-casa/els-for-php:8.1.34-sec20261204-{cli,fpm,apache}-r3` | `remicollet/php-src-security` (`PHP-8.1-security-backports`, native OpenSSL 3) | `linux/amd64`, `linux/arm64` |
 | **OpenELS for PHP 8.0** | `ghcr.io/web-casa/els-for-php:8.0-{cli,fpm,apache}` | `ghcr.io/web-casa/els-for-php:8.0.30-sec20261204-{cli,fpm,apache}-r2` | `remicollet/php-src-security` (`PHP-8.0-security-backports`) + 2 Debian Salsa OpenSSL 3 patches | `linux/amd64`, `linux/arm64` |
@@ -85,8 +85,8 @@ gh attestation verify "oci://ghcr.io/web-casa/mysql-compat@sha256:<DIGEST>" \
 
 - `recipes/` — Declarative YAML lockfiles (single source of truth, Pydantic validated)
 - `images/` — Production Dockerfiles, Jinja2 templates, entrypoints, license texts
-- `api/v1/` — Deterministically rendered machine-readable JSON contract (`api/v1/catalog.json` + per-stack JSON files, consumed by the unified portal at [`https://pkgs.work/els`](https://pkgs.work/els))
-- `tools/` — Python (`uv`) automation CLI (`openels validate|render|watch|apply-watch|check-base|apply-base|sbom-vex|gpl-manifest|verify-source|archive-el-srpms`)
+- `api/v1/` — Deterministically rendered machine-readable JSON contract (`api/v1/catalog.json` + per-stack JSON files `repo_data_path`, synced and published by the unified portal at `https://pkgs.work/api/els/v1/*` (`detail_api`) alongside [`https://pkgs.work/els`](https://pkgs.work/els))
+- `tools/` — Python (`uv`) automation CLI (`openels validate|render|watch|apply-watch|check-base|apply-base|sbom-vex|gpl-manifest|verify-source|archive-srpms`)
 - `tests/` — 1:1 `pytest` compatibility, migration, ABI, and security test suite
 - `.github/workflows/` — Hardened watch, PR verify, atomic release, and weekly base rebuild workflows
 - `docs/` — Legal, licensing, trademark SSoT ([`docs/LEGAL_AND_COMPLIANCE.md`](docs/LEGAL_AND_COMPLIANCE.md)) and Phase 2–4 multi-stack ELS roadmap ([`docs/PHASE2_4_MULTI_ELS_PLAN.md`](docs/PHASE2_4_MULTI_ELS_PLAN.md))

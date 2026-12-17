@@ -24,8 +24,8 @@
   },
   "upstream": {
     "provider": "Canonical Ubuntu 24.04 LTS (noble/main)",
-    "maintenance_note": "Canonical security maintenance (Standard Support through 2029-06) on OpenSSL 3.0.x; not F5/NGINX official support. Terminate public PQC-sensitive TLS behind an OpenSSL 3.5+ edge.",
-    "support_until": "2029-06",
+    "maintenance_note": "Canonical security maintenance (Standard Support through 2029-05) on OpenSSL 3.0.x; not F5/NGINX official support. Terminate public PQC-sensitive TLS behind an OpenSSL 3.5+ edge.",
+    "support_until": "2029-05",
     "source_name": "nginx",
     "series": "noble",
     "pocket": "Security",

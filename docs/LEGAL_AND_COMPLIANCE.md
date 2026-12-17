@@ -63,12 +63,21 @@ OpenELS fulfills GPLv2 §2(a) and §3 obligations through three mandatory releas
 
 All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_MULTI_ELS_PLAN.md) inherit the non-affiliation disclaimer, 3-year written source offer, and automated Gate G5 validation:
 
-| Planned Stack | Primary License | Entrypoint Upstream & License | Required Image Repo & Trademark Boundary |
+### Released Phase 2 Stacks
+
+| Released Stack | Primary License | Entrypoint Upstream & License | Required Image Repo & Trademark Boundary |
 | --- | --- | --- | --- |
 | **OpenELS for PHP 8.2** | `PHP-3.01` + `Zend` | `docker-library/php` (`MIT`) + `openels-guard.sh` (`Apache-2.0`) | `ghcr.io/web-casa/els-for-php` (PHP-3.01 Clauses 4 & 6; identical to 7.4/8.0/8.1) |
 | **Nginx 1.24** | `BSD-2-Clause` | `nginxinc/docker-nginx` (`BSD-2-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/nginx-compat` (no F5/NGINX endorsement or logo) |
-| **Redis 7.0 / 6.2** | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
-| **PostgreSQL 13 / 12** | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
+| **Redis 7.0** | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
+| **PostgreSQL 13** | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
+
+### Planned Phase 3–4 Stacks
+
+| Planned Stack | Primary License | Entrypoint Upstream & License | Required Image Repo & Trademark Boundary |
+| --- | --- | --- | --- |
+| **Redis 6.2** *(AlmaLinux 9 Full-Life)* | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
+| **PostgreSQL 12** *(AlmaLinux 8)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
 | **Python 3.9** | `PSF-2.0` | `docker-library/python` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
 | **MySQL 5.7** *(Percona public source)* | `GPL-2.0-only` | `docker-library/mysql` (`GPL-2.0-only`, GPLv2 §2(a) modified header) + `openels-guard.sh` | `ghcr.io/web-casa/mysql-compat:5.7` (no Oracle/Percona endorsement or logo; full source + Boost 1.59 archive) |
 
@@ -78,5 +87,5 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 - Copyleft detection must parse RPM `%{LICENSE}` via a structured SPDX/Fedora license expression parser (never naive substring matching), and Gate G5 must assert that every Copyleft package listed in `gpl-source-manifest.json` maps to an archived SRPM SHA-256.
 
 ### 5.2 Wave 3B `openssl-compat` Free-Source, Single-ABI & Non-PQC Disclosure Rule
-- If standalone transition images for OpenSSL 1.1.1 / 3.0 are built in Wave 3B, they may consume **only free public upstreams** (AlmaLinux 8 `baseos` `openssl-1.1.1k` SRPM through `2029-05-31`; Ubuntu 24.04 `noble/main` `openssl 3.0.13` through `2029-06`) — commercial paywalled feeds (including Freexian ELTS) are strictly prohibited.
+- If standalone transition images for OpenSSL 1.1.1 / 3.0 are built in Wave 3B, they may consume **only free public upstreams** (AlmaLinux 8 `baseos` `openssl-1.1.1k` SRPM through `2029-05-31`; Ubuntu 24.04 `noble/main` `openssl 3.0.13` through `2029-05-31`) — commercial paywalled feeds (including Freexian ELTS) are strictly prohibited.
 - `openssl-compat` is **forbidden as a shared base layer for other OpenELS stacks**; any prefixed `/opt/openels/openssl/<ver>` image must pass `ldd`/`readelf` Single-ABI verification and carry a prominent warning stating that OpenSSL 1.1.1 / 3.0 do **not** implement NIST PQC (`ML-KEM` / `ML-DSA`) and must not terminate long-confidentiality public TLS traffic (public edge termination must upgrade to OpenSSL 3.5 LTS or equivalent PQC-capable TLS stacks).

@@ -285,8 +285,16 @@ def test_g2_password_modes_random_empty_onetime(
         ]
     )
     _wait_mysql_ready(c_ot_local, "LocalPass#1", via_socket=True)
-    ot_logs = run_cmd(["docker", "logs", c_ot_local])
-    assert "no remote root account exists to expire" in (ot_logs.stdout + ot_logs.stderr)
+    # Poll docker logs past any slow-arm64 timing gap between socket readiness and warning emission.
+    ot_log_text = ""
+    ot_log_deadline = time.monotonic() + 30
+    while time.monotonic() < ot_log_deadline:
+        ot_logs = run_cmd(["docker", "logs", c_ot_local])
+        ot_log_text = ot_logs.stdout + ot_logs.stderr
+        if "no remote root account exists to expire" in ot_log_text:
+            break
+        time.sleep(0.5)
+    assert "no remote root account exists to expire" in ot_log_text
 
 
 def test_g3_official_mysql80_migration_and_sigkill_crash_recovery(
@@ -686,9 +694,18 @@ def test_g4_g5_trivy_zero_cve_and_gpl_manifest(
     merged_spdx = tmp_path / "merged_mysql.spdx.json"
     vex_out = tmp_path / "mysql.openvex.json"
     gpl_out = tmp_path / "mysql.gpl-source-manifest.json"
-    inspected_id = run_cmd(["docker", "inspect", "-f", "{{.Id}}", mysql80_image]).stdout.strip()
-    assert re.match(r"^sha256:[0-9a-f]{64}$", inspected_id), f"Invalid docker image Id: {inspected_id!r}"
-    img_digest = inspected_id
+    # Prefer immutable registry RepoDigest when present; fall back to local image Id for `--load` PR builds.
+    repo_digests_raw = run_cmd(
+        ["docker", "inspect", "-f", "{{json .RepoDigests}}", mysql80_image]
+    ).stdout.strip()
+    repo_digests = json.loads(repo_digests_raw) if repo_digests_raw else []
+    img_digest = ""
+    if isinstance(repo_digests, list) and repo_digests and "@" in str(repo_digests[0]):
+        img_digest = str(repo_digests[0]).split("@", 1)[1]
+    if not re.match(r"^sha256:[0-9a-f]{64}$", img_digest):
+        inspected_id = run_cmd(["docker", "inspect", "-f", "{{.Id}}", mysql80_image]).stdout.strip()
+        assert re.match(r"^sha256:[0-9a-f]{64}$", inspected_id), f"Invalid docker image Id: {inspected_id!r}"
+        img_digest = inspected_id
 
     run_cmd(
         [
