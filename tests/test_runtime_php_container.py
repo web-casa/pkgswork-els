@@ -23,7 +23,7 @@ def _selected_series() -> list[str]:
     raw = os.environ.get("OPENELS_PHP_SERIES", "").strip()
     if raw:
         return [s.strip() for s in raw.split(",") if s.strip()]
-    return ["7.4", "8.0", "8.1", "8.2"]
+    return ["5.6", "7.4", "8.0", "8.1", "8.2"]
 
 
 def _selected_variants() -> list[str]:
@@ -114,6 +114,12 @@ def test_g1_cleanliness_licenses_and_metadata(series: str, variant: str, php_ima
         if recipe.upstream.extra_patches
         else "true"
     )
+    el_check = ""
+    if recipe.is_almalinux():
+        el_check = (
+            f"getconf GNU_LIBC_VERSION | grep -Eq '^glibc {recipe.base_image.glibc_version.replace('.', r'\\.')}$'\n"
+            f"    rpm -q --qf '%{{VERSION}}\\n' openssl-libs | grep -Eq '^{recipe.base_image.openssl_series.replace('.', r'\\.')}\\.'\n"
+        )
     script = f"""
     set -eu
     test -f /usr/share/doc/openels/PHP-LICENSE-3.01
@@ -125,6 +131,7 @@ def test_g1_cleanliness_licenses_and_metadata(series: str, variant: str, php_ima
     test -f /usr/share/doc/openels/openels-metadata.json
     test -f /usr/src/php.tar.xz
     {patch_manifest_check}
+    {el_check}
     grep -q '"series":"{series}"' /usr/share/doc/openels/openels-metadata.json
     grep -q '"variant":"{variant}"' /usr/share/doc/openels/openels-metadata.json
     grep -q '"patch_level":"{recipe.upstream.patch_level}"' /usr/share/doc/openels/openels-metadata.json
@@ -161,11 +168,98 @@ def test_g2_full_extensions_pecl_single_openssl3_abi_and_tls(
 ) -> None:
     if "cli" not in VARIANTS_LIST:
         pytest.skip("cli variant excluded via OPENELS_PHP_VARIANTS")
+    recipe = _load_php_recipe(series)
     img = php_image_resolver(series, "cli")
-    pecl_redis = "redis-6.0.2" if series == "7.4" else "redis-6.3.0"
     child_tag = docker_cleanup.track_image(docker_cleanup.unique(f"php{series.replace('.', '')}ext"))
     build_dir = tmp_path / f"ext-{series}"
     build_dir.mkdir()
+
+    if recipe.is_almalinux():
+        # PHP 5.6 on AlmaLinux 8 minimal (OpenSSL 1.1.1k, microdnf, legacy mysql/mysqli/pdo_mysql/gd/zip/soap/opcache + pecl redis-4.3.0)
+        (build_dir / "Dockerfile").write_text(
+            f"""FROM {img}
+RUN set -eux; \\
+    microdnf install -y --setopt=install_weak_deps=0 --nodocs \\
+      freetype-devel libjpeg-turbo-devel libpng-devel; \\
+    docker-php-ext-configure gd --with-freetype-dir=/usr --with-jpeg-dir=/usr; \\
+    docker-php-ext-install -j"$(nproc)" mysql mysqli pdo_mysql gd zip soap opcache; \\
+    pecl install redis-4.3.0 < /dev/null; \\
+    docker-php-ext-enable redis; \\
+    microdnf clean all
+""",
+            encoding="utf-8",
+        )
+        run_cmd(["docker", "build", "-t", child_tag, "."], cwd=build_dir, timeout=600)
+
+        abi_res = run_cmd(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--entrypoint",
+                "/bin/sh",
+                child_tag,
+                "-c",
+                r"""
+                set -eu
+                libs="$(ldd /usr/local/bin/php /usr/local/bin/phpdbg /usr/local/lib/libphp*.so /usr/local/lib/php/extensions/*/*.so 2>/dev/null | grep -E 'libssl|libcrypto' || true)"
+                echo "$libs"
+                echo "$libs" | grep -q 'libssl.so.1.1'
+                if echo "$libs" | grep -q 'libssl.so.3\|libcrypto.so.3'; then
+                  echo "DUAL OPENSSL ABI DETECTED!" >&2
+                  exit 1
+                fi
+                """,
+            ]
+        )
+        assert "libssl.so.1.1" in abi_res.stdout
+
+        php56_test = r"""
+        $required = ['mysql', 'mysqli', 'pdo_mysql', 'gd', 'zip', 'soap', 'Zend OPcache', 'redis', 'openssl', 'curl'];
+        foreach ($required as $ext) {
+            if (!extension_loaded($ext)) { fwrite(STDERR, "Missing ext: $ext\n"); exit(1); }
+        }
+        $key = openssl_random_pseudo_bytes(32);
+        $iv = openssl_random_pseudo_bytes(16);
+        $ct = openssl_encrypt('openels-secret', 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv);
+        $pt = openssl_decrypt($ct, 'aes-256-cbc', $key, OPENSSL_RAW_DATA, $iv);
+        if ($pt !== 'openels-secret') { exit(2); }
+        $rsa = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+        $pem = '';
+        if (!openssl_pkey_export($rsa, $pem) || strpos($pem, 'PRIVATE KEY') === false) { exit(30); }
+        $sig = '';
+        openssl_sign('payload', $sig, $rsa, OPENSSL_ALGO_SHA256);
+        $details = openssl_pkey_get_details($rsa);
+        $pub = $details['key'];
+        if (openssl_verify('payload', $sig, $pub, OPENSSL_ALGO_SHA256) !== 1) { exit(3); }
+        $csr = openssl_csr_new(['commonName' => 'openels.test'], $rsa);
+        $x509 = openssl_csr_sign($csr, null, $rsa, 7);
+        $parsed = openssl_x509_parse($x509);
+        $cn = isset($parsed['subject']['CN']) ? $parsed['subject']['CN'] : '';
+        if ($cn !== 'openels.test') { exit(31); }
+        $ec = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
+        $ecSig = '';
+        if (!openssl_sign('ec-payload', $ecSig, $ec, OPENSSL_ALGO_SHA256)) { exit(32); }
+        $ecDetails = openssl_pkey_get_details($ec);
+        $ecPub = isset($ecDetails['key']) ? $ecDetails['key'] : '';
+        if ($ecPub === '' || openssl_verify('ec-payload', $ecSig, $ecPub, OPENSSL_ALGO_SHA256) !== 1) { exit(33); }
+        $ch = curl_init('https://www.cloudflare.com/cdn-cgi/trace');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15]);
+        $body = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($code !== 200 || (strpos((string)$body, 'tls=TLSv1.3') === false && strpos((string)$body, 'tls=TLSv1.2') === false)) {
+            fwrite(STDERR, "TLS check failed: code=$code body=$body\n");
+            exit(4);
+        }
+        echo json_encode(['openssl' => OPENSSL_VERSION_TEXT, 'status' => 'ok', 'cn' => $cn]);
+        """
+        res = run_cmd(["docker", "run", "--rm", child_tag, "php", "-r", php56_test])
+        data = json.loads(res.stdout)
+        assert data["status"] == "ok"
+        assert "OpenSSL 1.1.1" in data["openssl"]
+        return
+
+    pecl_redis = "redis-6.0.2" if series == "7.4" else "redis-6.3.0"
     (build_dir / "Dockerfile").write_text(
         f"""FROM {img}
 RUN set -eux; \\
@@ -307,17 +401,22 @@ def test_g2_apache_mpm_prefork_single_abi_and_live_http(
     recipe = _load_php_recipe(series)
     img = php_image_resolver(series, "apache")
 
-    # 1. Verify mpm_prefork + mod_php loaded & single OpenSSL 3 ABI on libphp*.so
-    mod_check = run_cmd(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--entrypoint",
-            "/bin/sh",
-            img,
-            "-c",
-            r"""
+    # 1. Verify mpm_prefork + mod_php loaded & single OpenSSL ABI on libphp*.so
+    if recipe.is_almalinux():
+        mod_script = r"""
+            set -eu
+            test "$(stat -c '%a' /var/www/html)" = "755"
+            httpd -M 2>&1 | grep -q 'mpm_prefork'
+            httpd -M 2>&1 | grep -q 'php5_module'
+            libs="$(ldd /usr/lib64/httpd/modules/libphp5.so /usr/local/bin/php 2>/dev/null | grep -E 'libssl|libcrypto' || true)"
+            echo "$libs" | grep -q 'libssl.so.1.1'
+            if echo "$libs" | grep -q 'libssl.so.3\|libcrypto.so.3'; then
+              echo "DUAL OPENSSL ABI DETECTED IN APACHE MOD_PHP!" >&2
+              exit 1
+            fi
+            """
+    else:
+        mod_script = r"""
             set -eu
             test "$(stat -c '%a' /var/www/html)" = "755"
             apache2ctl -M 2>&1 | grep -q 'mpm_prefork'
@@ -328,12 +427,22 @@ def test_g2_apache_mpm_prefork_single_abi_and_live_http(
               echo "DUAL OPENSSL ABI DETECTED IN APACHE MOD_PHP!" >&2
               exit 1
             fi
-            """,
+            """
+    mod_check = run_cmd(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--entrypoint",
+            "/bin/sh",
+            img,
+            "-c",
+            mod_script,
         ]
     )
     assert mod_check.returncode == 0
 
-    # 2. Live HTTP 200 test serving PHP via Apache2
+    # 2. Live HTTP 200 test serving PHP via Apache
     www = tmp_path / f"www-apache-{series}"
     www.mkdir()
     (www / "index.php").write_text(
@@ -373,7 +482,10 @@ def test_g2_apache_mpm_prefork_single_abi_and_live_http(
     payload = json.loads(body)
     assert payload["sapi"] == "apache2handler"
     assert payload["ver"] == recipe.upstream.upstream_base_version
-    assert "OpenSSL 3." in payload["openssl"]
+    if recipe.is_almalinux():
+        assert "OpenSSL 1.1.1" in payload["openssl"]
+    else:
+        assert "OpenSSL 3." in payload["openssl"]
 
 
 @pytest.mark.parametrize("series", SERIES_LIST)
@@ -422,40 +534,47 @@ def test_g2_cross_container_pdo_tls13_to_mysql80(
         ]
     )
 
-    run_cmd(
-        [
-            "docker",
-            "run",
-            "-d",
-            "--name",
-            c_db,
-            "--network",
-            net,
-            "-v",
-            f"{certs_dir}:/etc/mysql/tls:ro",
-            "-e",
-            "MYSQL_ROOT_PASSWORD=CrossPass#2026",
-            "-e",
-            "MYSQL_DATABASE=testdb",
-            "-e",
-            "MYSQL_USER=tester",
-            "-e",
-            "MYSQL_PASSWORD=TesterPass#2026",
-            mysql80_image,
-            "--ssl-ca=/etc/mysql/tls/ca.pem",
-            "--ssl-cert=/etc/mysql/tls/server-cert.pem",
-            "--ssl-key=/etc/mysql/tls/server-key.pem",
-            "--require-secure-transport=ON",
-        ]
-    )
+    mysql_cmd = [
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        c_db,
+        "--network",
+        net,
+        "-v",
+        f"{certs_dir}:/etc/mysql/tls:ro",
+        "-e",
+        "MYSQL_ROOT_PASSWORD=CrossPass#2026",
+        "-e",
+        "MYSQL_DATABASE=testdb",
+        "-e",
+        "MYSQL_USER=tester",
+        "-e",
+        "MYSQL_PASSWORD=TesterPass#2026",
+        mysql80_image,
+        "--ssl-ca=/etc/mysql/tls/ca.pem",
+        "--ssl-cert=/etc/mysql/tls/server-cert.pem",
+        "--ssl-key=/etc/mysql/tls/server-key.pem",
+        "--require-secure-transport=ON",
+    ]
+    if series == "5.6":
+        # PHP 5.6 mysqlnd predates MySQL 8.0 caching_sha2_password; use mysql_native_password
+        mysql_cmd.append("--default-authentication-plugin=mysql_native_password")
+    run_cmd(mysql_cmd)
     _wait_mysql_ready(c_db, "CrossPass#2026")
 
+    verify_opt = (
+        ""
+        if series == "5.6"
+        else "PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true, "
+    )
     php_cmd = (
         f"set -eu; docker-php-ext-install -j$(nproc) pdo_mysql >/dev/null 2>&1; "
         f"php -r '"
         f"$pdo = new PDO(\"mysql:host={c_db};dbname=testdb\", \"tester\", \"TesterPass#2026\", ["
         f"PDO::MYSQL_ATTR_SSL_CA => \"/tls/ca.pem\", "
-        f"PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT => true, "
+        f"{verify_opt}"
         f"PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); "
         f"$ver = $pdo->query(\"SHOW SESSION STATUS LIKE \\x27Ssl_version\\x27\")->fetch(PDO::FETCH_NUM)[1]; "
         f"$cip = $pdo->query(\"SHOW SESSION STATUS LIKE \\x27Ssl_cipher\\x27\")->fetch(PDO::FETCH_NUM)[1]; "
@@ -483,7 +602,10 @@ def test_g2_cross_container_pdo_tls13_to_mysql80(
     )
     data = json.loads(res.stdout.strip().splitlines()[-1])
     assert data["val"] == "tls-ok"
-    assert data["tls_ver"] == "TLSv1.3"
+    if series == "5.6":
+        assert data["tls_ver"] in ("TLSv1.2", "TLSv1.3")
+    else:
+        assert data["tls_ver"] == "TLSv1.3"
     assert data["cipher"] != ""
 
 
@@ -601,8 +723,14 @@ def test_g4_g5_trivy_zero_os_cve_custom_sbom_openvex_and_gpl_manifest(
         ]
     )
     manifest = json.loads(gpl_out.read_text(encoding="utf-8"))
-    assert manifest["gpl_lgpl_source_package_count"] >= 15
-    assert manifest["base_image"]["apt_snapshot"] == recipe.base_image.apt_snapshot
-    srcs = {p["source_package"] for p in manifest["gpl_lgpl_source_packages"]}
-    # Multi-Arch LGPL library (libc6:amd64 / libc6:arm64) MUST be captured
-    assert "glibc" in srcs
+    if recipe.is_almalinux():
+        assert manifest["package_manager"] == "rpm"
+        assert manifest["gpl_lgpl_source_package_count"] >= 45
+        srpms = {p["sourcerpm"] for p in manifest["gpl_lgpl_source_packages"]}
+        assert any(s.startswith("glibc-") for s in srpms)
+    else:
+        assert manifest["gpl_lgpl_source_package_count"] >= 15
+        assert manifest["base_image"]["apt_snapshot"] == recipe.base_image.apt_snapshot
+        srcs = {p["source_package"] for p in manifest["gpl_lgpl_source_packages"]}
+        # Multi-Arch LGPL library (libc6:amd64 / libc6:arm64) MUST be captured
+        assert "glibc" in srcs

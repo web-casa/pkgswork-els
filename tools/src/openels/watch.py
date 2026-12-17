@@ -23,6 +23,8 @@ from openels.models import (
     ALLOWED_CHANGELOG_HOSTS,
     ALLOWED_DEBIAN_SOURCE_HOSTS,
     ALLOWED_DEBIAN_TRACKER_HOSTS,
+    ALLOWED_FREEXIAN_ELTS_HOSTS,
+    ALLOWED_FREEXIAN_FEED_HOSTS,
     ALLOWED_PERCONA_DOCS_HOSTS,
     ALSA_ID_STRICT_RE,
     BASE_IMAGE_REPO_RE,
@@ -30,6 +32,7 @@ from openels.models import (
     CVE_ID_RE,
     DIGEST_RE,
     DLA_ID_RE,
+    ELA_ID_RE,
     GHSA_ID_RE,
     ISO_DATE_RE,
     MAJOR_SERIES_RE,
@@ -52,6 +55,8 @@ from openels.models import (
     AlmalinuxRpmUpstreamSpec,
     AlmalinuxSrpmRef,
     DebianSourceFileRef,
+    FreexianEltsSourceFileRef,
+    FreexianEltsSourceUpstreamSpec,
     MysqlBackupRecipe,
     MysqlClusterRecipe,
     MysqlRecipe,
@@ -90,7 +95,8 @@ from openels.rpm_utils import (
 CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b")
 GHSA_RE = re.compile(r"\bGHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}\b")
 DLA_RE = re.compile(r"\bDLA-\d+-\d+\b")
-DEBIAN_VER_RE = re.compile(r"^(?:\d+:)?(\d+\.\d+\.\d+)-\d+~?(deb\d+u\d+)$")
+ELA_RE = re.compile(r"\bELA-\d+-\d+\b")
+DEBIAN_VER_RE = re.compile(r"^(?:\d+:)?(\d+\.\d+\.\d+)-\d+[+~]?(deb\d+u\d+)$")
 PATCH_RE = re.compile(r"debian/patches/([A-Za-z0-9._-]+\.patch)")
 BACKPORT_RE = re.compile(r"^Backported from ([0-9.]+)", re.MULTILINE)
 UBUNTU_VER_RE = re.compile(r"^(\d+\.\d+\.\d+)-\d+ubuntu\d+\.(\d+\.\d+)\.(\d+)$")
@@ -715,6 +721,66 @@ class PerconaClusterWatchResult(BaseModel):
         return ids
 
 
+class FreexianEltsWatchResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipe_path: str
+    series: str
+    suite: str
+    component: str
+    current_version: str
+    latest_version: str
+    evaluated_version: str
+    update_available: bool
+    source_files: list[FreexianEltsSourceFileRef] = Field(default_factory=list)
+    recent_elas: list[str] = Field(default_factory=list)
+    explicit_cve_ids: list[str] = Field(default_factory=list)
+    verified_fixed_cves: list[str] = Field(default_factory=list)
+    advisory_details: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("recipe_path")
+    @classmethod
+    def check_recipe_path(cls, v: str) -> str:
+        return _validate_recipe_rel_path(v)
+
+    @field_validator("series")
+    @classmethod
+    def check_series(cls, v: str) -> str:
+        if not SERIES_RE.match(v):
+            raise ValueError(f"Invalid series: {v!r}")
+        return v
+
+    @field_validator("suite", "component")
+    @classmethod
+    def check_ident(cls, v: str) -> str:
+        if not SAFE_IDENTIFIER_RE.match(v):
+            raise ValueError(f"Invalid Freexian ELTS suite/component: {v!r}")
+        return v
+
+    @field_validator("current_version", "latest_version", "evaluated_version")
+    @classmethod
+    def check_pkg_ver(cls, v: str) -> str:
+        if not SAFE_PKG_VER_RE.match(v):
+            raise ValueError(f"Invalid Freexian ELTS package version: {v!r}")
+        return v
+
+    @field_validator("recent_elas")
+    @classmethod
+    def check_elas(cls, elas: list[str]) -> list[str]:
+        for ela in elas:
+            if not ELA_ID_RE.match(ela):
+                raise ValueError(f"Invalid ELA identifier: {ela!r}")
+        return elas
+
+    @field_validator("explicit_cve_ids", "verified_fixed_cves")
+    @classmethod
+    def check_cves(cls, ids: list[str]) -> list[str]:
+        for cid in ids:
+            if not CVE_ID_RE.match(cid):
+                raise ValueError(f"Invalid CVE identifier: {cid!r}")
+        return ids
+
+
 class WatchReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -725,7 +791,9 @@ class WatchReport(BaseModel):
     mysql_cluster: list[PerconaClusterWatchResult] = Field(default_factory=list)
     runtime_php: list[RuntimePhpWatchResult] = Field(default_factory=list)
     nginx: list[MysqlWatchResult] = Field(default_factory=list)
-    redis: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = Field(default_factory=list)
+    redis: list[Union[DebianWatchResult, AlmalinuxWatchResult, FreexianEltsWatchResult]] = Field(
+        default_factory=list
+    )
     postgres: list[AlmalinuxWatchResult] = Field(default_factory=list)
     python: list[AlmalinuxWatchResult] = Field(default_factory=list)
     ruby: list[AlmalinuxWatchResult] = Field(default_factory=list)
@@ -1606,6 +1674,148 @@ def watch_debian_recipe(
     )
 
 
+def _ela_sort_key(ela_id: str) -> tuple[int, int]:
+    parts = ela_id.removeprefix("ELA-").split("-")
+    return (int(parts[0]), int(parts[1]))
+
+
+def format_freexian_elts_immutable_tag(pkg_ver: str, el_major: int, revision: int) -> str:
+    """Format e.g. ('5:6.0.16-1+deb11u10', 9, 1) -> '6.0.16-deb11u10-el9-r1'."""
+    m = DEBIAN_VER_RE.match(pkg_ver)
+    if not m:
+        raise ValueError(f"Unexpected Freexian ELTS package version format: {pkg_ver!r}")
+    base_ver, deb_tag = m.groups()
+    return f"{base_ver}-{deb_tag}-el{el_major}-r{revision}"
+
+
+def parse_freexian_sources_stanza(
+    sources_text: str,
+    source_name: str,
+    archive_base_url: str,
+    *,
+    series_prefix: str | None = None,
+) -> tuple[str, list[FreexianEltsSourceFileRef]] | None:
+    """Extract highest-version matching package stanza and SHA256 file refs from Freexian Sources.gz."""
+    base = archive_base_url.rstrip("/")
+    candidates: list[tuple[str, list[FreexianEltsSourceFileRef]]] = []
+    for stanza in re.split(r"\r?\n\r?\n+", sources_text.strip()):
+        pkg = ver = directory = ""
+        files: list[tuple[str, str]] = []
+        in_sha256 = False
+        for line in stanza.splitlines():
+            if line.startswith("Package:"):
+                pkg = line.split(":", 1)[1].strip()
+                in_sha256 = False
+            elif line.startswith("Version:"):
+                ver = line.split(":", 1)[1].strip()
+                in_sha256 = False
+            elif line.startswith("Directory:"):
+                directory = line.split(":", 1)[1].strip().strip("/")
+                in_sha256 = False
+            elif line.startswith("Checksums-Sha256:"):
+                in_sha256 = True
+            elif in_sha256 and line.startswith(" "):
+                parts = line.strip().split()
+                if len(parts) == 3 and re.match(r"^[0-9a-f]{64}$", parts[0]):
+                    files.append((parts[2], parts[0]))
+            else:
+                in_sha256 = False
+        if pkg != source_name or not ver or not directory or not files:
+            continue
+        if series_prefix and not extract_deb_upstream_version(ver).startswith(f"{series_prefix}."):
+            continue
+        refs = [
+            FreexianEltsSourceFileRef(filename=fname, url=f"{base}/{directory}/{fname}", sha256=sha)
+            for fname, sha in files
+        ]
+        candidates.append((ver, refs))
+    if not candidates:
+        return None
+    candidates.sort(key=cmp_to_key(lambda a, b: compare_deb_versions(a[0], b[0])), reverse=True)
+    return candidates[0]
+
+
+def watch_freexian_elts_redis_recipe(
+    public_client: httpx.Client,
+    recipe_rel_path: str,
+    recipe: RedisRecipe,
+    *,
+    pinned_only: bool = False,
+) -> FreexianEltsWatchResult:
+    """Query Freexian Debian ELTS Sources.gz & ELA RSS feed for source-compiled Redis."""
+    assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+    up = recipe.upstream
+    advisory_details = {
+        cid: (
+            f"Backported in Freexian Debian {up.suite} ELTS {up.package_version} "
+            f"(applied with --fuzz=0 in openels-redis-compat-{recipe.series}; feed: {up.advisory_feed_url})"
+        )
+        for cid in up.explicit_cve_ids
+    }
+    if pinned_only:
+        return FreexianEltsWatchResult(
+            recipe_path=recipe_rel_path,
+            series=recipe.series,
+            suite=up.suite,
+            component=up.component,
+            current_version=up.package_version,
+            latest_version=up.package_version,
+            evaluated_version=up.package_version,
+            update_available=False,
+            source_files=list(up.source_files),
+            recent_elas=list(up.recent_elas),
+            explicit_cve_ids=list(up.explicit_cve_ids),
+            verified_fixed_cves=list(up.explicit_cve_ids),
+            advisory_details=advisory_details,
+        )
+
+    sources_url = f"{up.archive_base_url.rstrip('/')}/dists/{up.suite}/{up.component}/source/Sources.gz"
+    resp = _get_with_retry(public_client, sources_url, allowed_hosts=ALLOWED_FREEXIAN_ELTS_HOSTS)
+    sources_text = decompress_bounded(resp.content, "Sources.gz").decode("utf-8", errors="replace")
+    parsed = parse_freexian_sources_stanza(
+        sources_text, up.source_name, up.archive_base_url, series_prefix=recipe.series
+    )
+    if parsed is None:
+        raise RuntimeError(
+            f"Package {up.source_name!r} matching series {recipe.series} not found in {sources_url}"
+        )
+    latest_version, source_files = parsed
+
+    recent_elas = list(up.recent_elas)
+    try:
+        feed_resp = _get_with_retry(
+            public_client, up.advisory_feed_url, allowed_hosts=ALLOWED_FREEXIAN_FEED_HOSTS
+        )
+        root = _safe_xml_fromstring(feed_resp.content)
+        found_elas: set[str] = set()
+        for item in root.findall(".//item"):
+            title_el = item.find("title")
+            title_txt = (title_el.text or "") if title_el is not None else ""
+            if f" {up.source_name} " in title_txt.lower() or title_txt.lower().endswith(f" {up.source_name}"):
+                for ela in ELA_RE.findall(title_txt):
+                    found_elas.add(ela)
+        if found_elas:
+            recent_elas = sorted(found_elas, key=_ela_sort_key, reverse=True)[:10]
+    except (httpx.HTTPError, ValueError):
+        pass
+
+    return FreexianEltsWatchResult(
+        recipe_path=recipe_rel_path,
+        series=recipe.series,
+        suite=up.suite,
+        component=up.component,
+        current_version=up.package_version,
+        latest_version=latest_version,
+        evaluated_version=latest_version,
+        update_available=compare_deb_versions(latest_version, up.package_version) > 0,
+        source_files=source_files,
+        recent_elas=recent_elas,
+        explicit_cve_ids=list(up.explicit_cve_ids),
+        verified_fixed_cves=list(up.explicit_cve_ids),
+        advisory_details=advisory_details,
+    )
+
+
 def _alsa_sort_key(alsa_id: str) -> tuple[int, int]:
     parts = alsa_id.removeprefix("ALSA-").split(":")
     return (int(parts[0]), int(parts[1])) if len(parts) == 2 else (0, 0)
@@ -2464,7 +2674,16 @@ def run_watch(
                     )
                 )
             elif isinstance(recipe, RedisRecipe) and target in ("all", "redis"):
-                if is_almalinux_recipe(recipe):
+                if recipe.is_freexian_elts_source():
+                    redis_results.append(
+                        watch_freexian_elts_redis_recipe(
+                            public_client,
+                            rel,
+                            recipe,
+                            pinned_only=pinned_only,
+                        )
+                    )
+                elif is_almalinux_recipe(recipe):
                     redis_results.append(
                         watch_almalinux_recipe(
                             public_client,
@@ -2728,9 +2947,10 @@ def apply_watch_report(
             )
 
         raw["revision"] = new_rev
-        resolved_snap = _resolve_target_snapshot(current_recipe)
-        if resolved_snap:
-            raw["base_image"]["apt_snapshot"] = resolved_snap
+        if not has_almalinux_base_image(current_recipe):
+            resolved_snap = _resolve_target_snapshot(current_recipe)
+            if resolved_snap:
+                raw["base_image"]["apt_snapshot"] = resolved_snap
         raw["upstream"]["commit"] = p.latest_commit
         raw["upstream"]["commit_date"] = p.commit_date
         raw["upstream"]["patch_level"] = p.patch_level
@@ -2857,6 +3077,48 @@ def apply_watch_report(
     for r in report.redis:
         if isinstance(r, AlmalinuxWatchResult):
             _stage_almalinux_update(r, "redis")
+            continue
+        if isinstance(r, FreexianEltsWatchResult):
+            if not r.update_available:
+                continue
+            path = _resolve_recipe_path(repo_root, r.recipe_path)
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or raw.get("product_type") != "redis":
+                raise ValueError(f"Expected redis recipe at {r.recipe_path}")
+            current_recipe = RECIPE_ADAPTER.validate_python(raw)
+            if not isinstance(current_recipe, RedisRecipe) or not current_recipe.is_freexian_elts_source():
+                raise ValueError(f"Expected Freexian ELTS RedisRecipe at {r.recipe_path}")
+            assert isinstance(current_recipe.base_image, AlmalinuxBaseImageSpec)
+            assert isinstance(current_recipe.upstream, FreexianEltsSourceUpstreamSpec)
+            if current_recipe.series != r.series or current_recipe.upstream.package_version != r.current_version:
+                raise ValueError(f"Stale or mismatched Freexian ELTS redis watch report for {r.recipe_path}")
+            if compare_deb_versions(r.latest_version, current_recipe.upstream.package_version) <= 0:
+                raise ValueError(f"Refusing non-forward Freexian ELTS Redis update for {r.recipe_path}")
+            new_base_ver = extract_deb_upstream_version(r.latest_version)
+            if not new_base_ver.startswith(f"{current_recipe.series}."):
+                raise ValueError(
+                    f"Refusing cross-series Redis update for {r.recipe_path}: "
+                    f"{r.latest_version!r} does not match series {current_recipe.series!r}"
+                )
+            new_rev = 1
+            new_imm = format_freexian_elts_immutable_tag(
+                r.latest_version, current_recipe.base_image.el_major, new_rev
+            )
+            if new_imm == current_recipe.tags.immutable:
+                new_rev = current_recipe.revision + 1
+                new_imm = format_freexian_elts_immutable_tag(
+                    r.latest_version, current_recipe.base_image.el_major, new_rev
+                )
+            raw["revision"] = new_rev
+            raw["upstream"]["package_version"] = r.latest_version
+            raw["upstream"]["upstream_base_version"] = new_base_ver
+            raw["upstream"]["source_files"] = [sf.model_dump() for sf in r.source_files]
+            raw["upstream"]["recent_elas"] = r.recent_elas
+            raw["tags"]["immutable"] = new_imm
+            validated = RECIPE_ADAPTER.validate_python(raw)
+            if validated.series != path.stem:
+                raise ValueError(f"Series mismatch for {r.recipe_path}: {validated.series} != {path.stem}")
+            staged.append((path, yaml.safe_dump(raw, sort_keys=False, allow_unicode=True)))
             continue
         if not r.update_available:
             continue
@@ -3086,6 +3348,14 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
             assert isinstance(current_recipe.upstream, AlmalinuxRpmUpstreamSpec)
             raw["tags"]["immutable"] = format_el_immutable_tag(
                 current_recipe.upstream.package_evr, new_rev
+            )
+        elif isinstance(current_recipe, RedisRecipe) and current_recipe.is_freexian_elts_source():
+            assert isinstance(current_recipe.base_image, AlmalinuxBaseImageSpec)
+            assert isinstance(current_recipe.upstream, FreexianEltsSourceUpstreamSpec)
+            raw["tags"]["immutable"] = format_freexian_elts_immutable_tag(
+                current_recipe.upstream.package_version,
+                current_recipe.base_image.el_major,
+                new_rev,
             )
         elif isinstance(current_recipe, RedisRecipe):
             raw["tags"]["immutable"] = format_debian_immutable_tag(

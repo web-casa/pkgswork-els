@@ -17,9 +17,10 @@ cost of physically performing source distribution):
   1. Release Archives & Source Snapshots:
      https://github.com/web-casa/pkgswork-els/releases
 
-  2. Full-Image GPL/LGPL Package Manifest:
+  2. Full-Image GPL/LGPL/Copyleft Package Manifest:
      See gpl-source-manifest.json attached to the matching GitHub Release,
-     referencing exact locked snapshot.debian.org timestamps.
+     referencing exact locked snapshot.debian.org timestamps (Debian-based
+     builds) or 100% archived AlmaLinux Copyleft SRPM bundles (EL8 builds).
 
   3. Patched Runtime Source Tree Inside Image:
      /usr/src/php.tar.xz (built from remicollet/php-src-security exact commit)

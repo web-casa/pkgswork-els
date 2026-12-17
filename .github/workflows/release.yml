@@ -15,6 +15,7 @@ on:
           - mysql-backup-8.0
           - mysql-cluster-8.0
           - nginx-1.24
+          - redis-6.0
           - redis-6.2
           - redis-7.0
           - postgres-12
@@ -22,6 +23,7 @@ on:
           - python-3.9
           - ruby-3.0
           - runtime-all
+          - runtime-5.6
           - runtime-7.4
           - runtime-8.0
           - runtime-8.1
@@ -105,7 +107,7 @@ jobs:
           uv run --project tools python - <<'PY'
           import json, os, subprocess
           from pathlib import Path
-          from openels.models import MysqlBackupRecipe, MysqlClusterRecipe, MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, is_almalinux_recipe, load_all_recipes
+          from openels.models import MysqlBackupRecipe, MysqlClusterRecipe, MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, has_almalinux_base_image, is_almalinux_recipe, load_all_recipes
 
           stack = os.environ["INPUT_STACK"]
           skip_existing = os.environ.get("SKIP_EXISTING", "true").lower() == "true"
@@ -371,8 +373,12 @@ jobs:
                       "repo": repo,
                       "variants_csv": "standard",
                       "release_tag": f"redis-{imm}",
-                      "release_title": f"OpenELS Redis {recipe.series} Compat (BSD-3) {imm}",
-                      "base_srpm_release_tag": recipe.base_srpm_release_tag() if is_almalinux_recipe(recipe) else "",
+                      "release_title": (
+                          f"OpenELS Redis {recipe.series} Compat (BSD-3, Freexian ELTS + EL9) {imm}"
+                          if recipe.is_freexian_elts_source()
+                          else f"OpenELS Redis {recipe.series} Compat (BSD-3) {imm}"
+                      ),
+                      "base_srpm_release_tag": recipe.base_srpm_release_tag() if has_almalinux_base_image(recipe) else "",
                       "immutable_map_json": json.dumps({"standard": imm}),
                       "floating_map_json": json.dumps({"standard": recipe.tags.floating}),
                   })
@@ -557,7 +563,7 @@ jobs:
                           "variants_csv": ",".join(active_variants),
                           "release_tag": rel_tag,
                           "release_title": f"OpenELS for PHP {recipe.series} ({rel_tag})",
-                          "base_srpm_release_tag": "",
+                          "base_srpm_release_tag": recipe.base_srpm_release_tag() if recipe.is_almalinux() else "",
                           "immutable_map_json": json.dumps(imm_map),
                           "floating_map_json": json.dumps(flt_map),
                       })
@@ -1180,7 +1186,51 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "amd64"
-            if [ -n "${BASE_SRPM_TAG}" ]; then
+            if [ "${SERIES}" = "6.0" ]; then
+              OPENELS_REDIS60_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis60_container.py
+
+              uv run --project tools openels verify-source \
+                --recipe "${RECIPE_PATH}" \
+                --out-dir "bundle/artifacts/redis-${SERIES}-sources" \
+                --download \
+                --require-gpg
+
+              BASE_IMAGE_REF="$(uv run --project tools python -c "from pathlib import Path; from openels.models import load_recipe; r=load_recipe(Path('${RECIPE_PATH}')); print(f'{r.base_image.repository}:{r.base_image.tag}@{r.base_image.digest}')")"
+              docker_pull_retry "${BASE_IMAGE_REF}"
+
+              ARCH_ARGS=(
+                --recipe "${RECIPE_PATH}"
+                --image-local-tag "${LOCAL_TAG}"
+                --app-release-tag "${REL_TAG}"
+                --out-dir "bundle/artifacts/redis-${SERIES}-srpms"
+              )
+              if [ -f bundle/existing-base-srpm-index.json ]; then
+                ARCH_ARGS+=(--existing-base-index bundle/existing-base-srpm-index.json)
+              fi
+              uv run --project tools openels archive-srpms "${ARCH_ARGS[@]}"
+
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "bundle/artifacts/redis-${SERIES}.trivy.json" "${LOCAL_TAG}"
+              syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/redis-${SERIES}.syft.spdx.json"
+              uv run --project tools openels sbom-vex \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --syft-spdx "bundle/artifacts/redis-${SERIES}.syft.spdx.json" \
+                --watch-report bundle/watch-snapshot.json \
+                --out-spdx "bundle/artifacts/redis-${SERIES}.spdx.json" \
+                --out-vex "bundle/artifacts/redis-${SERIES}.openvex.json"
+              uv run --project tools openels gpl-manifest \
+                --repo-root . \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --image-local-tag "${LOCAL_TAG}" \
+                --primary-sha256sums "bundle/artifacts/redis-${SERIES}-sources/SHA256SUMS" \
+                --srpm-archive-index "bundle/artifacts/redis-${SERIES}-srpms/srpm-archive-index.json" \
+                --require-complete-archive \
+                --out "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
+            elif [ -n "${BASE_SRPM_TAG}" ]; then
               OPENELS_REDIS62_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis62_container.py
 
               uv run --project tools openels verify-source \
@@ -1468,6 +1518,23 @@ jobs:
             fi
             uv run --project tools pytest -v -m container tests/test_runtime_php_container.py
 
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              ARCH_ARGS=(
+                --recipe "${RECIPE_PATH}"
+                --app-release-tag "${REL_TAG}"
+                --out-dir "bundle/artifacts/runtime-${SERIES}-srpms"
+              )
+              for V in "${VARIANTS[@]}"; do
+                ARCH_ARGS+=(--image-local-tag "openels-candidate/els-for-php:${SERIES}-${V}")
+              done
+              BASE_IMAGE_REF="$(uv run --project tools python -c "from pathlib import Path; from openels.models import load_recipe; r=load_recipe(Path('${RECIPE_PATH}')); print(f'{r.base_image.repository}:{r.base_image.tag}@{r.base_image.digest}')")"
+              docker_pull_retry "${BASE_IMAGE_REF}"
+              if [ -f bundle/existing-base-srpm-index.json ]; then
+                ARCH_ARGS+=(--existing-base-index bundle/existing-base-srpm-index.json)
+              fi
+              uv run --project tools openels archive-srpms "${ARCH_ARGS[@]}"
+            fi
+
             for V in "${VARIANTS[@]}"; do
               DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
               IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r --arg v "$V" '.[$v]')"
@@ -1484,13 +1551,25 @@ jobs:
                 --watch-report bundle/watch-snapshot.json \
                 --out-spdx "bundle/artifacts/runtime-${SERIES}-${V}.spdx.json" \
                 --out-vex "bundle/artifacts/runtime-${SERIES}-${V}.openvex.json"
-              uv run --project tools openels gpl-manifest \
-                --repo-root . \
-                --recipe "${RECIPE_PATH}" \
-                --image-ref "${REPO}:${IMM}" \
-                --image-digest "${DIG}" \
-                --image-local-tag "${LTAG}" \
-                --out "bundle/artifacts/runtime-${SERIES}-${V}.gpl-source-manifest.json"
+              if [ -n "${BASE_SRPM_TAG}" ]; then
+                uv run --project tools openels gpl-manifest \
+                  --repo-root . \
+                  --recipe "${RECIPE_PATH}" \
+                  --image-ref "${REPO}:${IMM}" \
+                  --image-digest "${DIG}" \
+                  --image-local-tag "${LTAG}" \
+                  --srpm-archive-index "bundle/artifacts/runtime-${SERIES}-srpms/srpm-archive-index.json" \
+                  --require-complete-archive \
+                  --out "bundle/artifacts/runtime-${SERIES}-${V}.gpl-source-manifest.json"
+              else
+                uv run --project tools openels gpl-manifest \
+                  --repo-root . \
+                  --recipe "${RECIPE_PATH}" \
+                  --image-ref "${REPO}:${IMM}" \
+                  --image-digest "${DIG}" \
+                  --image-local-tag "${LTAG}" \
+                  --out "bundle/artifacts/runtime-${SERIES}-${V}.gpl-source-manifest.json"
+              fi
             done
           fi
 
@@ -1628,7 +1707,9 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "arm64"
-            if [ -n "${BASE_SRPM_TAG}" ]; then
+            if [ "${SERIES}" = "6.0" ]; then
+              OPENELS_REDIS60_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis60_container.py
+            elif [ -n "${BASE_SRPM_TAG}" ]; then
               OPENELS_REDIS62_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis62_container.py
             else
               OPENELS_REDIS70_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis_container.py
@@ -2259,7 +2340,24 @@ jobs:
           elif [ "${PRODUCT_TYPE}" = "redis" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
-            if [ -n "${BASE_SRPM_TAG}" ]; then
+            if [ "${SERIES}" = "6.0" ]; then
+              ensure_almalinux_base_srpm_release "bundle/artifacts/redis-${SERIES}-srpms"
+              printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+              printf 'Compiled from GPG-verified public Freexian Debian 11 ELTS BSD-3-Clause Redis %s source archives (`redis_6.0.16-1+deb11u10`, 16 post-EOL security patches applied with `--fuzz=0`, customer-driven `best_effort` tier through `2031-06-30`) on Full-Life AlmaLinux 9 minimal (`linux/amd64` + `linux/arm64`, OpenSSL `3.5.x` through `2032-05-31`, zero EOL Debian 11 runtime packages). Includes GPG-verified Freexian ELTS source archives (`.dsc`, `.orig.tar.gz`, `.debian.tar.xz`, `SHA256SUMS`), 100%% EL9 Copyleft SRPM archival (reusing `%s` + incremental EL9 bundle), structured SPDX/Fedora `gpl-source-manifest.json`, custom SPDX 2.3 SBOM, OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Linked against AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL when TLS is enabled; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+              FILES+=(
+                "bundle/artifacts/redis-${SERIES}.spdx.json"
+                "bundle/artifacts/redis-${SERIES}.openvex.json"
+                "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
+                "bundle/artifacts/redis-${SERIES}.trivy.json"
+                "bundle/artifacts/redis-${SERIES}.arm64.trivy.json"
+                "bundle/artifacts/redis-${SERIES}-srpms/srpm-archive-index.json"
+                bundle/artifacts/redis-${SERIES}-sources/*
+              )
+              INC_TAR="bundle/artifacts/redis-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
+              if [ -f "${INC_TAR}" ]; then
+                FILES+=("${INC_TAR}")
+              fi
+            elif [ -n "${BASE_SRPM_TAG}" ]; then
               ensure_almalinux_base_srpm_release "bundle/artifacts/redis-${SERIES}-srpms"
               printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
               printf 'Includes GPG-verified AlmaLinux 9 Full-Life BSD-3-Clause Redis %s source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Built on AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL when TLS is enabled; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
@@ -2381,6 +2479,9 @@ jobs:
               FILES+=("${INC_TAR}")
             fi
           else
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              ensure_almalinux_base_srpm_release "bundle/artifacts/runtime-${SERIES}-srpms"
+            fi
             for V in "${VARIANTS[@]}"; do
               DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
               IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r --arg v "$V" '.[$v]')"
@@ -2393,7 +2494,16 @@ jobs:
                 "bundle/artifacts/runtime-${SERIES}-${V}.arm64.trivy.json"
               )
             done
-            printf '\nIncludes custom SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, full-image Multi-Arch GPL/LGPL source manifest, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Named "OpenELS for PHP" per PHP License 3.01 Clause 4 ("Foo for PHP").\n' >> "${NOTES_FILE}"
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              printf '\nCompiled from `remicollet/php-src-security` (`PHP-%s-security-backports-openssl11`) on AlmaLinux 8 minimal (`linux/amd64` + `linux/arm64`, Red Hat/AlmaLinux officially maintained OpenSSL `1.1.1k` through `2029-05-31`, classical TLS 1.2/1.3 only — no NIST PQC algorithms). Includes 100%% EL8 Copyleft SRPM archival across all 3 variants (reusing `%s` + incremental EL8 bundle), custom SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Note: `remicollet` PHP 5.6 backports are community best-effort and may trail 7.4–8.2 by ~1–2 weeks. Named "OpenELS for PHP" per PHP License 3.01 Clause 4 ("Foo for PHP").\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+              FILES+=("bundle/artifacts/runtime-${SERIES}-srpms/srpm-archive-index.json")
+              INC_TAR="bundle/artifacts/runtime-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
+              if [ -f "${INC_TAR}" ]; then
+                FILES+=("${INC_TAR}")
+              fi
+            else
+              printf '\nIncludes custom SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, full-image Multi-Arch GPL/LGPL source manifest, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Named "OpenELS for PHP" per PHP License 3.01 Clause 4 ("Foo for PHP").\n' >> "${NOTES_FILE}"
+            fi
           fi
 
           # Support brand-new Releases, resumable draft recovery, and safe idempotent/non-clobbering variant backfills

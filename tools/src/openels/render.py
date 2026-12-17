@@ -9,6 +9,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from openels.models import (
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
+    FreexianEltsSourceUpstreamSpec,
     MysqlBackupRecipe,
     MysqlClusterRecipe,
     MysqlRecipe,
@@ -224,7 +225,9 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
             )
 
         elif isinstance(recipe, RuntimePhpRecipe):
-            tmpl = runtime_env.get_template("Dockerfile.j2")
+            tmpl = runtime_env.get_template(
+                "Dockerfile.el8.j2" if recipe.is_almalinux() else "Dockerfile.j2"
+            )
             variants_meta: list[dict[str, object]] = []
             immutable_tags: list[str] = []
             floating_tags: list[str] = []
@@ -256,7 +259,31 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                 )
 
             known_limitations: list[str] = []
-            if not recipe.upstream.openssl3_native:
+            if recipe.is_almalinux():
+                assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+                known_limitations = [
+                    (
+                        f"Built on AlmaLinux {recipe.base_image.el_minor} minimal (glibc {recipe.base_image.glibc_version}) "
+                        f"linked against Red Hat/AlmaLinux security-maintained OpenSSL {recipe.base_image.openssl_series}.1k "
+                        "through 2029-05-31 (classical TLS 1.2/1.3 only; no NIST ML-KEM/ML-DSA post-quantum algorithms), "
+                        "matching Remi's EL8 toolchain because PHP 5.6 does not support OpenSSL 3.x."
+                    ),
+                    (
+                        "Security backports come from remicollet/php-src-security (branch "
+                        f"{recipe.upstream.branch}) on a community best-effort basis and may trail newer "
+                        "PHP 7.0–8.2 backport drops by 1–2 weeks; migrate legacy apps to supported PHP 8.2+ when feasible."
+                    ),
+                    (
+                        "The apache variant runs AlmaLinux 8 httpd with mpm_prefork + mod_php5 (libphp5.so), "
+                        "UID/GID 33 www-data, /var/www/html DocumentRoot, and a drop-in apache2-foreground wrapper "
+                        "(Apache configuration files live under /etc/httpd rather than Debian /etc/apache2)."
+                    ),
+                    (
+                        "Includes a PHP 5.6-compatible docker-php-ext-enable script that writes explicit .so suffixes "
+                        "(required by PHP < 7.2) so `docker-php-ext-install mysql mysqli pdo_mysql opcache` works drop-in."
+                    ),
+                ]
+            elif not recipe.upstream.openssl3_native:
                 known_limitations = [
                     "Built against Debian 12 OpenSSL 3.0 using two SHA256-pinned Debian Salsa compatibility patches (minimal OpenSSL 3.0 patch + bug 79589 EOF patch) because full legacy OpenSSL 3 patchsets conflict with newer remicollet security backports.",
                     "OpenSSL 3 default security policy disables legacy ciphers/protocols (RC4, Blowfish, RC2-40-CBC, TLS 1.0/1.1) unless a custom OPENSSL_CONF enables the legacy provider.",
@@ -290,11 +317,17 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     "openssl3_native": recipe.upstream.openssl3_native,
                     "extra_patches": [p.model_dump() for p in recipe.upstream.extra_patches],
                 },
+                **(
+                    {"deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag()}
+                    if recipe.is_almalinux()
+                    else {}
+                ),
                 "known_limitations": known_limitations,
                 "licensing": recipe.licensing.model_dump(),
                 "disclaimer": (
                     "Independent community build named 'OpenELS for PHP' per PHP License 3.01 "
-                    "Clause 4 ('Foo for PHP'); not affiliated with or endorsed by The PHP Group."
+                    "Clause 4 ('Foo for PHP'); not affiliated with or endorsed by The PHP Group"
+                    + (", AlmaLinux OS Foundation, or Red Hat, Inc." if recipe.is_almalinux() else ".")
                 ),
             }
             api_path = _assert_inside_repo(repo_root, repo_root / repo_data_path)
@@ -382,10 +415,13 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
         elif isinstance(recipe, RedisRecipe):
             if redis_env is None:
                 raise FileNotFoundError(f"Missing Redis Dockerfile template directory: {redis_tmpl_dir}")
+            is_elts = recipe.is_freexian_elts_source()
             is_el = isinstance(recipe.base_image, AlmalinuxBaseImageSpec) and isinstance(
                 recipe.upstream, AlmalinuxRpmUpstreamSpec
             )
-            tmpl = redis_env.get_template("Dockerfile.el.j2" if is_el else "Dockerfile.j2")
+            tmpl = redis_env.get_template(
+                "Dockerfile.elts.j2" if is_elts else ("Dockerfile.el.j2" if is_el else "Dockerfile.j2")
+            )
             dockerfile_content = tmpl.render(recipe=recipe)
             dockerfile_path = _assert_inside_repo(
                 repo_root, repo_root / "images" / "redis" / recipe.series / "Dockerfile"
@@ -394,7 +430,67 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
 
             slug = f"redis-{recipe.series}"
             repo_data_path = f"api/v1/redis/{recipe.series}.json"
-            if is_el:
+            if is_elts:
+                assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+                assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+                api_payload = {
+                    "schema_version": 1,
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "recipe": rel_recipe,
+                    "repository": recipe.full_image_repo(),
+                    "architectures": recipe.architectures,
+                    "tags": {
+                        "immutable": recipe.tags.immutable,
+                        "floating": recipe.tags.floating,
+                    },
+                    "base_image": recipe.base_image.model_dump(),
+                    "upstream": {
+                        "provider": recipe.upstream.provider,
+                        "maintenance_tier": recipe.upstream.maintenance_tier,
+                        "maintenance_note": recipe.upstream.maintenance_note,
+                        "support_until": recipe.upstream.support_until,
+                        "source_name": recipe.upstream.source_name,
+                        "suite": recipe.upstream.suite,
+                        "component": recipe.upstream.component,
+                        "package_version": recipe.upstream.package_version,
+                        "upstream_base_version": recipe.upstream.upstream_base_version,
+                        "archive_base_url": recipe.upstream.archive_base_url,
+                        "advisory_feed_url": recipe.upstream.advisory_feed_url,
+                        "security_tracker_url": recipe.upstream.security_tracker_url,
+                        "recent_elas": recipe.upstream.recent_elas,
+                        "explicit_cve_ids": recipe.upstream.explicit_cve_ids,
+                        "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                    },
+                    "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                    "known_limitations": [
+                        (
+                            f"Source-compiled on Full-Life AlmaLinux {recipe.base_image.el_minor} minimal (through 2032-05, "
+                            "zero EOL Debian 11 runtime packages) by applying all Freexian Debian 11 ELTS security patches "
+                            f"from {recipe.upstream.package_version} with --fuzz=0 on top of pre-RSALv2 BSD-3-Clause "
+                            f"Redis {recipe.upstream.upstream_base_version}."
+                        ),
+                        (
+                            f"{recipe.upstream.provider} is customer-driven best-effort maintenance through "
+                            f"{recipe.upstream.support_until}; Freexian only backports fixes for packages covered by "
+                            "participating ELTS customers and offers no commercial SLA to unsubscribed downstream users."
+                        ),
+                        (
+                            f"Linked against system OpenSSL {recipe.base_image.openssl_series}.x supporting hybrid "
+                            "post-quantum TLS 1.3 key exchange (X25519MLKEM768) when TLS mode is enabled and peers "
+                            "negotiate it, mitigating harvest-now-decrypt-later (HNDL) risk; does not constitute NSA CNSA 2.0 compliance."
+                        ),
+                    ],
+                    "licensing": recipe.licensing.model_dump(),
+                    "disclaimer": (
+                        f"Independent community build of {recipe.licensing.primary_license} Redis {recipe.series} "
+                        "using publicly published Freexian Debian 11 ELTS source patches on AlmaLinux 9; "
+                        "not affiliated with or endorsed by Redis Ltd., Freexian SARL, the Debian Project, "
+                        "AlmaLinux OS Foundation, or Red Hat, Inc."
+                    ),
+                }
+            elif is_el:
                 assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
                 assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
                 api_payload = {

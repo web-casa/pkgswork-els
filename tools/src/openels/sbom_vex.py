@@ -13,6 +13,7 @@ from openels.models import (
     SHA256_HEX_RE,
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
+    FreexianEltsSourceUpstreamSpec,
     MysqlBackupRecipe,
     MysqlClusterRecipe,
     MysqlRecipe,
@@ -291,6 +292,75 @@ def merge_custom_spdx(
             )
         if spdx_id not in doc_describes:
             doc_describes.append(spdx_id)
+    elif isinstance(recipe, RedisRecipe) and recipe.is_freexian_elts_source():
+        assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+        assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+        spdx_id = f"SPDXRef-OpenELS-{recipe.image_repo}-{recipe.series.replace('.', '-')}"
+        purl = _build_purl(
+            f"pkg:generic/{recipe.image_repo}",
+            recipe.upstream.upstream_base_version,
+            {
+                "series": recipe.series,
+                "elts_version": recipe.upstream.package_version,
+                "distro": f"almalinux-{recipe.base_image.el_major}",
+            },
+        )
+        custom_pkg = {
+            "SPDXID": spdx_id,
+            "name": f"openels-redis-compat-{recipe.series}",
+            "versionInfo": f"{recipe.upstream.upstream_base_version}+{recipe.upstream.package_version}",
+            "downloadLocation": recipe.upstream.source_files[0].url,
+            "filesAnalyzed": False,
+            "licenseConcluded": recipe.licensing.primary_license,
+            "licenseDeclared": recipe.licensing.primary_license,
+            "copyrightText": "NOASSERTION",
+            "supplier": "Organization: Pkgs.Work ELS / OpenELS (https://pkgs.work/els)",
+            "originator": "Organization: Freexian Debian ELTS / Redis Open Source Contributors",
+            "homepage": "https://pkgs.work/els",
+            "comment": (
+                f"Source-compiled on AlmaLinux {recipe.base_image.el_minor} minimal from BSD-3-Clause "
+                f"Redis {recipe.upstream.upstream_base_version} with {recipe.upstream.post_eol_cve_count} "
+                f"Freexian Debian {recipe.upstream.suite} ELTS security patches ({recipe.upstream.package_version}); "
+                f"not affiliated with Redis Ltd., Freexian SARL, or the Debian Project. "
+                f"Image: {image_ref} ({image_digest})."
+            ),
+            "externalRefs": [
+                {
+                    "referenceCategory": "PACKAGE-MANAGER",
+                    "referenceType": "purl",
+                    "referenceLocator": purl,
+                },
+            ],
+        }
+        if not any(p.get("SPDXID") == spdx_id for p in packages):
+            packages.append(custom_pkg)
+            parent_id = doc_describes[0] if doc_describes else "SPDXRef-DOCUMENT"
+            relationships.append(
+                {
+                    "spdxElementId": parent_id,
+                    "relationshipType": "CONTAINS",
+                    "relatedSpdxElement": spdx_id,
+                }
+            )
+        if spdx_id not in doc_describes:
+            doc_describes.append(spdx_id)
+        annotations = merged.setdefault("annotations", [])
+        ann_comment = (
+            f"OpenELS redis {recipe.series} Compat ({image_ref}@{image_digest}) "
+            f"compiled from {recipe.upstream.provider} "
+            f"{recipe.upstream.source_name}={recipe.upstream.package_version} "
+            f"(AlmaLinux {recipe.base_image.el_minor}, glibc={recipe.base_image.glibc_version}, "
+            f"openssl={recipe.base_image.openssl_series}.x)"
+        )
+        if not any(a.get("comment") == ann_comment for a in annotations):
+            annotations.append(
+                {
+                    "annotationDate": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "annotationType": "OTHER",
+                    "annotator": "Organization: Pkgs.Work ELS / OpenELS (https://pkgs.work/els)",
+                    "comment": ann_comment,
+                }
+            )
     elif is_almalinux_recipe(recipe):
         assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
         assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
@@ -434,6 +504,18 @@ def generate_openvex(
             doc_tag = recipe.immutable_tag(variant or recipe.variants[0])
         else:
             doc_tag = recipe.tags.immutable
+    elif isinstance(recipe, RedisRecipe) and recipe.is_freexian_elts_source():
+        assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+        subcomponent = _build_purl(
+            f"pkg:generic/{recipe.image_repo}",
+            recipe.upstream.upstream_base_version,
+            {
+                "series": recipe.series,
+                "elts_version": recipe.upstream.package_version,
+            },
+        )
+        upstream_ref = recipe.upstream.advisory_feed_url
+        doc_tag = recipe.tags.immutable
     elif isinstance(recipe, RedisRecipe):
         subcomponent = _build_purl(
             f"pkg:deb/debian/{recipe.upstream.source_name}",
@@ -781,7 +863,7 @@ def inspect_image_rpm_packages(local_image_tag: str) -> list[InstalledRpmPackage
 
 def build_rpm_copyleft_source_manifest(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe | RuntimePhpRecipe,
     recipe_rel_path: str,
     image_ref: str,
     image_digest: str,
@@ -940,6 +1022,23 @@ def build_rpm_copyleft_source_manifest(
             if arc.filename in sha_map:
                 item["verified_download_sha256"] = sha_map[arc.filename]
             primary_archives.append(item)
+        locked_rpms_dump = []
+    elif isinstance(recipe, RedisRecipe) and recipe.is_freexian_elts_source():
+        assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+        primary_archives = []
+        for sf in recipe.upstream.source_files:
+            item = sf.model_dump()
+            if sf.filename in sha_map:
+                item["verified_download_sha256"] = sha_map[sf.filename]
+            primary_archives.append(item)
+        locked_rpms_dump = []
+    elif isinstance(recipe, RuntimePhpRecipe):
+        primary_archives = [
+            {
+                "filename": f"php-src-security-{recipe.upstream.commit}.tar.gz",
+                "url": f"{recipe.upstream.repository}/archive/{recipe.upstream.commit}.tar.gz",
+            }
+        ]
         locked_rpms_dump = []
     else:
         assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)

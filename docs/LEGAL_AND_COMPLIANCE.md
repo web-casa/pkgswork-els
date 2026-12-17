@@ -8,7 +8,7 @@
 
 ## 1. Non-Affiliation Disclaimer
 
-OpenELS is an independent community open-source build project. It is **not affiliated with, sponsored by, or endorsed by** Oracle Corporation, Canonical Ltd., Debian Project, Red Hat Inc., AlmaLinux OS Foundation, PostgreSQL Global Development Group (PGDG), Python Software Foundation (PSF), Ruby Association, F5 Inc. / NGINX, Redis Ltd., Percona LLC, The PHP Group, or CloudLinux / TuxCare. All third-party product names and trademarks remain the property of their respective owners and are used strictly for descriptive compatibility reference.
+OpenELS is an independent community open-source build project. It is **not affiliated with, sponsored by, or endorsed by** Oracle Corporation, Canonical Ltd., Debian Project, Freexian SARL, Red Hat Inc., AlmaLinux OS Foundation, PostgreSQL Global Development Group (PGDG), Python Software Foundation (PSF), Ruby Association, F5 Inc. / NGINX, Redis Ltd., Percona LLC, The PHP Group, or CloudLinux / TuxCare. All third-party product names and trademarks remain the property of their respective owners and are used strictly for descriptive compatibility reference.
 
 ---
 
@@ -56,7 +56,7 @@ OpenELS fulfills GPLv2 §2(a) and §3 obligations through three mandatory releas
      - MySQL Cluster Compat images: [`images/mysql-cluster/8.0/SOURCE-OFFER.txt`](../images/mysql-cluster/8.0/SOURCE-OFFER.txt)
      - OpenELS for PHP images: [`images/runtime-php/common/SOURCE-OFFER.txt`](../images/runtime-php/common/SOURCE-OFFER.txt)
      - Nginx Compat images: [`images/nginx/1.24/SOURCE-OFFER.txt`](../images/nginx/1.24/SOURCE-OFFER.txt)
-     - Redis Compat images: [`images/redis/6.2/SOURCE-OFFER.txt`](../images/redis/6.2/SOURCE-OFFER.txt), [`images/redis/7.0/SOURCE-OFFER.txt`](../images/redis/7.0/SOURCE-OFFER.txt)
+     - Redis Compat images: [`images/redis/6.0/SOURCE-OFFER.txt`](../images/redis/6.0/SOURCE-OFFER.txt), [`images/redis/6.2/SOURCE-OFFER.txt`](../images/redis/6.2/SOURCE-OFFER.txt), [`images/redis/7.0/SOURCE-OFFER.txt`](../images/redis/7.0/SOURCE-OFFER.txt)
      - PostgreSQL Compat images: [`images/postgres/12/SOURCE-OFFER.txt`](../images/postgres/12/SOURCE-OFFER.txt), [`images/postgres/13/SOURCE-OFFER.txt`](../images/postgres/13/SOURCE-OFFER.txt)
      - Python Compat images: [`images/python/3.9/SOURCE-OFFER.txt`](../images/python/3.9/SOURCE-OFFER.txt)
      - Ruby Compat images: [`images/ruby/3.0/SOURCE-OFFER.txt`](../images/ruby/3.0/SOURCE-OFFER.txt)
@@ -72,9 +72,11 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 | Released Stack | Primary License | Entrypoint Upstream & License | Required Image Repo & Trademark Boundary |
 | --- | --- | --- | --- |
 | **OpenELS for PHP 8.2** | `PHP-3.01` + `Zend` | `docker-library/php` (`MIT`) + `openels-guard.sh` (`Apache-2.0`) | `ghcr.io/web-casa/els-for-php` (PHP-3.01 Clauses 4 & 6; identical to 7.4/8.0/8.1) |
+| **OpenELS for PHP 5.6** *(AlmaLinux 8 minimal, OpenSSL 1.1.1k)* | `PHP-3.01` + `Zend` | `docker-library/php` (`MIT`) + EL8 `httpd`/`docker-php-ext-enable` scripts | `ghcr.io/web-casa/els-for-php` (PHP-3.01 Clauses 4 & 6; `remicollet/php-src-security` `PHP-5.6-security-backports-openssl11` + 100% EL8 Copyleft SRPM archive) |
 | **Nginx 1.24** | `BSD-2-Clause` | `nginxinc/docker-nginx` (`BSD-2-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/nginx-compat` (no F5/NGINX endorsement or logo) |
 | **Redis 7.0** | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
 | **Redis 6.2** *(AlmaLinux 9 Full-Life)* | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (verified BSD-3-Clause `COPYING`; no Redis Ltd. endorsement) |
+| **Redis 6.0** *(Freexian Debian 11 ELTS public source on AlmaLinux 9 Full-Life)* | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (verified pre-license-change BSD-3-Clause source from public `deb.freexian.com/extended-lts` pool + 100% EL9 Copyleft SRPM archive; no Redis Ltd. or Freexian endorsement) |
 | **PostgreSQL 13** *(AlmaLinux 9 Full-Life)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
 | **PostgreSQL 12** *(AlmaLinux 8 `postgresql:12` Full-Life)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
 | **Python 3.9** *(AlmaLinux 9 Full-Life, `standard` + `dev`)* | `PSF-2.0` | Direct `CMD ["python3"]` (no custom entrypoint; `LICENSE.PSF` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
@@ -95,5 +97,5 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 - Copyleft detection must parse RPM `%{LICENSE}` via a structured SPDX/Fedora license expression parser (never naive substring matching), and Gate G5 must assert that every Copyleft package listed in `gpl-source-manifest.json` maps to an archived SRPM SHA-256.
 
 ### 5.2 Wave 3B `openssl-compat` Free-Source, Single-ABI & Non-PQC Disclosure Rule
-- If standalone transition images for OpenSSL 1.1.1 / 3.0 are built in Wave 3B, they may consume **only free public upstreams** (AlmaLinux 8 `baseos` `openssl-1.1.1k` SRPM through `2029-05-31`; Ubuntu 24.04 `noble/main` `openssl 3.0.13` through `2029-05-31`) — commercial paywalled feeds (including Freexian ELTS) are strictly prohibited.
+- If standalone transition images for OpenSSL 1.1.1 / 3.0 are built in Wave 3B, they may consume **only free public upstreams** (AlmaLinux 8 `baseos` `openssl-1.1.1k` SRPM through `2029-05-31`; Ubuntu 24.04 `noble/main` `openssl 3.0.13` through `2029-05-31`) — paywalled or subscription-gated commercial feeds are strictly prohibited. (Where public, unauthenticated, GPG-signed Freexian Debian 11 ELTS source archives at `deb.freexian.com/extended-lts` are consumed for BSD-3-Clause Redis 6.0 security patches, their customer-driven `best_effort` scope is explicitly disclosed and every source file is GPG + SHA-256 verified and immutably archived.)
 - `openssl-compat` is **forbidden as a shared base layer for other OpenELS stacks**; any prefixed `/opt/openels/openssl/<ver>` image must pass `ldd`/`readelf` Single-ABI verification and carry a prominent warning stating that OpenSSL 1.1.1 / 3.0 do **not** implement NIST PQC (`ML-KEM` / `ML-DSA`) and must not terminate long-confidentiality public TLS traffic (public edge termination must upgrade to OpenSSL 3.5 LTS or equivalent PQC-capable TLS stacks).

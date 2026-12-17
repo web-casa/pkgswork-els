@@ -46,6 +46,7 @@ PERMISSION_REL_PATH_RE = re.compile(r"^docs/permissions/[A-Za-z0-9._-]+\.(txt|md
 CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
 GHSA_ID_RE = re.compile(r"^GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$")
 DLA_ID_RE = re.compile(r"^DLA-\d+-\d+$")
+ELA_ID_RE = re.compile(r"^ELA-\d+-\d+$")
 PLACEHOLDER_RE = re.compile(r"\{([^}]*)\}")
 
 ALLOWED_UBUNTU_SOURCE_HOSTS = frozenset(
@@ -66,6 +67,8 @@ ALLOWED_DEBIAN_SOURCE_HOSTS = frozenset(
     }
 )
 ALLOWED_DEBIAN_TRACKER_HOSTS = frozenset({"security-tracker.debian.org"})
+ALLOWED_FREEXIAN_ELTS_HOSTS = frozenset({"deb.freexian.com"})
+ALLOWED_FREEXIAN_FEED_HOSTS = frozenset({"www.freexian.com"})
 ALLOWED_CHANGELOG_HOSTS = frozenset({"changelogs.ubuntu.com"})
 ALLOWED_ALMALINUX_REPO_HOSTS = frozenset({"repo.almalinux.org", "vault.almalinux.org"})
 ALLOWED_ALMALINUX_ERRATA_HOSTS = frozenset({"errata.almalinux.org"})
@@ -1268,7 +1271,7 @@ class RuntimePhpRecipe(StrictModel):
     revision: int = Field(..., ge=1)
     architectures: list[Literal["linux/amd64", "linux/arm64"]] = Field(..., min_length=1)
     variants: list[Literal["cli", "fpm", "apache"]] = Field(..., min_length=1)
-    base_image: BaseImageSpec
+    base_image: Union[BaseImageSpec, AlmalinuxBaseImageSpec]
     upstream: RuntimePhpUpstreamSpec
     licensing: RuntimePhpLicensingSpec
     tags: RuntimePhpTagsSpec
@@ -1347,6 +1350,15 @@ class RuntimePhpRecipe(StrictModel):
 
     def floating_tag(self, variant: str) -> str:
         return self.tags.floating_template.replace("{variant}", variant)
+
+    def is_almalinux(self) -> bool:
+        return isinstance(self.base_image, AlmalinuxBaseImageSpec)
+
+    def base_srpm_release_tag(self) -> str:
+        if not isinstance(self.base_image, AlmalinuxBaseImageSpec):
+            raise ValueError("base_srpm_release_tag() is only defined for AlmaLinux-backed PHP recipes")
+        short_digest = self.base_image.digest.removeprefix("sha256:")[:12]
+        return f"srpms-almalinux{self.base_image.el_major}-{short_digest}"
 
 
 class NginxLicensingSpec(StrictModel):
@@ -1565,6 +1577,179 @@ class DebianAptUpstreamSpec(StrictModel):
         return self
 
 
+class FreexianEltsSourceFileRef(StrictModel):
+    filename: str = Field(..., min_length=3)
+    url: str
+    sha256: str
+
+    @field_validator("filename")
+    @classmethod
+    def validate_filename(cls, v: str) -> str:
+        if not SAFE_FILENAME_RE.match(v) or "/" in v or "\\" in v or ".." in v:
+            raise ValueError(f"Invalid Freexian ELTS source filename (path traversal blocked): {v!r}")
+        return v
+
+    @field_validator("url")
+    @classmethod
+    def validate_https_and_host(cls, v: str) -> str:
+        return validate_strict_https_url(v, ALLOWED_FREEXIAN_ELTS_HOSTS, "Freexian ELTS source_files.url")
+
+    @field_validator("sha256")
+    @classmethod
+    def validate_sha256(cls, v: str) -> str:
+        if not SHA256_HEX_RE.match(v):
+            raise ValueError(f"Freexian ELTS source_files.sha256 must be 64-char hex, got: {v!r}")
+        return v
+
+    @model_validator(mode="after")
+    def validate_filename_matches_url_basename(self) -> FreexianEltsSourceFileRef:
+        from urllib.parse import unquote
+
+        url_basename = unquote(PurePosixPath(urlparse(self.url).path).name)
+        if url_basename != self.filename:
+            raise ValueError(
+                f"source_files.filename ({self.filename!r}) must match URL basename ({url_basename!r})"
+            )
+        return self
+
+
+class FreexianEltsSourceUpstreamSpec(StrictModel):
+    provider: str = Field(..., min_length=3)
+    maintenance_tier: Literal["customer_driven_elts"]
+    maintenance_note: str = Field(..., min_length=3)
+    support_until: str
+    source_name: str
+    suite: Literal["bullseye", "buster", "bookworm"]
+    component: str
+    package_version: str
+    upstream_base_version: str
+    archive_base_url: str
+    gpg_key_url: str
+    gpg_key_sha256: str
+    gpg_key_fingerprint: str
+    advisory_feed_url: str
+    security_tracker_url: str
+    security_patch_boundary: str = Field(..., min_length=3)
+    source_files: list[FreexianEltsSourceFileRef] = Field(..., min_length=3)
+    recent_elas: list[str] = Field(default_factory=list)
+    explicit_cve_ids: list[str] = Field(default_factory=list)
+    post_eol_cve_count: int = Field(..., ge=0)
+
+    @field_validator("provider", "maintenance_note")
+    @classmethod
+    def validate_free_text(cls, v: str) -> str:
+        return _validate_single_line_text(v, "upstream text field")
+
+    @field_validator("source_name")
+    @classmethod
+    def validate_identifier(cls, v: str) -> str:
+        if not SAFE_IDENTIFIER_RE.match(v):
+            raise ValueError(f"Invalid upstream source_name: {v!r}")
+        return v
+
+    @field_validator("component")
+    @classmethod
+    def validate_main_only(cls, v: str) -> str:
+        if v != "main":
+            raise ValueError(f"Policy violation (G5): Freexian ELTS component must be 'main', got: {v!r}")
+        return v
+
+    @field_validator("package_version")
+    @classmethod
+    def validate_pkg_ver(cls, v: str) -> str:
+        if not SAFE_PKG_VER_RE.match(v):
+            raise ValueError(f"Invalid Freexian ELTS package version: {v!r}")
+        return v
+
+    @field_validator("upstream_base_version")
+    @classmethod
+    def validate_base_ver(cls, v: str) -> str:
+        if not UPSTREAM_BASE_VER_RE.match(v):
+            raise ValueError(f"Invalid upstream_base_version: {v!r}")
+        return v
+
+    @field_validator("support_until")
+    @classmethod
+    def validate_support_until(cls, v: str) -> str:
+        if not YEAR_MONTH_RE.match(v):
+            raise ValueError(f"support_until must be YYYY-MM, got: {v!r}")
+        return v
+
+    @field_validator("archive_base_url", "gpg_key_url")
+    @classmethod
+    def validate_freexian_url(cls, v: str) -> str:
+        return validate_strict_https_url(v, ALLOWED_FREEXIAN_ELTS_HOSTS, "Freexian ELTS URL")
+
+    @field_validator("advisory_feed_url")
+    @classmethod
+    def validate_feed_url(cls, v: str) -> str:
+        return validate_strict_https_url(v, ALLOWED_FREEXIAN_FEED_HOSTS, "advisory_feed_url")
+
+    @field_validator("security_tracker_url")
+    @classmethod
+    def validate_tracker_url(cls, v: str) -> str:
+        return validate_strict_https_url(v, ALLOWED_DEBIAN_TRACKER_HOSTS, "security_tracker_url")
+
+    @field_validator("gpg_key_sha256")
+    @classmethod
+    def validate_gpg_sha256(cls, v: str) -> str:
+        if not SHA256_HEX_RE.match(v):
+            raise ValueError(f"gpg_key_sha256 must be 64-char hex, got: {v!r}")
+        return v
+
+    @field_validator("gpg_key_fingerprint")
+    @classmethod
+    def validate_gpg_fpr(cls, v: str) -> str:
+        if not GPG_FPR_RE.match(v):
+            raise ValueError(f"gpg_key_fingerprint must be 40-char uppercase hex, got: {v!r}")
+        return v
+
+    @field_validator("security_patch_boundary")
+    @classmethod
+    def validate_boundary(cls, v: str) -> str:
+        if not SAFE_FILENAME_RE.match(v) or "/" in v or ".." in v:
+            raise ValueError(f"Invalid security_patch_boundary filename: {v!r}")
+        return v
+
+    @field_validator("recent_elas")
+    @classmethod
+    def validate_elas(cls, elas: list[str]) -> list[str]:
+        _validate_unique_list(elas, "recent_elas")
+        for ela in elas:
+            if not ELA_ID_RE.match(ela):
+                raise ValueError(f"Invalid ELA identifier: {ela!r}")
+        return elas
+
+    @field_validator("explicit_cve_ids")
+    @classmethod
+    def validate_cves(cls, ids: list[str]) -> list[str]:
+        _validate_unique_list(ids, "explicit_cve_ids")
+        for cid in ids:
+            if not CVE_ID_RE.match(cid):
+                raise ValueError(f"Invalid CVE identifier: {cid!r}")
+        return ids
+
+    @model_validator(mode="after")
+    def validate_source_archives(self) -> FreexianEltsSourceUpstreamSpec:
+        names = [f.filename for f in self.source_files]
+        if len(set(names)) != len(names):
+            raise ValueError(f"Duplicate filenames in source_files: {names!r}")
+        dsc_files = [n for n in names if n.endswith(".dsc")]
+        has_orig = any(".orig.tar." in n for n in names)
+        has_debian = any(".debian.tar." in n for n in names)
+        if len(dsc_files) != 1 or not (has_orig and has_debian):
+            raise ValueError(
+                "Freexian ELTS corresponding source check failed: source_files must include exactly one .dsc, "
+                "plus .orig.tar.* and .debian.tar.*"
+            )
+        if self.post_eol_cve_count != len(self.explicit_cve_ids):
+            raise ValueError(
+                f"upstream.post_eol_cve_count ({self.post_eol_cve_count}) must equal "
+                f"len(explicit_cve_ids) ({len(self.explicit_cve_ids)}) for honest CVE reporting"
+            )
+        return self
+
+
 class RedisLicensingSpec(StrictModel):
     primary_license: Literal["BSD-3-Clause"]
     entrypoint_upstream: str
@@ -1597,7 +1782,7 @@ class RedisRecipe(StrictModel):
     architectures: list[Literal["linux/amd64", "linux/arm64"]] = Field(..., min_length=1)
     variants: list[Literal["standard"]] = Field(..., min_length=1)
     base_image: Union[BaseImageSpec, AlmalinuxBaseImageSpec]
-    upstream: Union[DebianAptUpstreamSpec, AlmalinuxRpmUpstreamSpec]
+    upstream: Union[DebianAptUpstreamSpec, AlmalinuxRpmUpstreamSpec, FreexianEltsSourceUpstreamSpec]
     licensing: RedisLicensingSpec
     tags: MysqlTagsSpec
 
@@ -1631,10 +1816,27 @@ class RedisRecipe(StrictModel):
 
     @model_validator(mode="after")
     def validate_redis_invariants(self) -> RedisRecipe:
-        if isinstance(self.base_image, AlmalinuxBaseImageSpec):
+        if isinstance(self.upstream, FreexianEltsSourceUpstreamSpec):
+            if not isinstance(self.base_image, AlmalinuxBaseImageSpec):
+                raise ValueError(
+                    "Freexian ELTS source-compiled RedisRecipe requires AlmalinuxBaseImageSpec base_image "
+                    "(never an EOL Debian 11 runtime base)"
+                )
+            if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                    f"must belong to series {self.series!r}"
+                )
+            pkg_up = extract_deb_upstream_version(self.upstream.package_version)
+            if not pkg_up.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.package_version ({self.upstream.package_version!r}) upstream segment "
+                    f"{pkg_up!r} must belong to series {self.series!r}"
+                )
+        elif isinstance(self.base_image, AlmalinuxBaseImageSpec):
             if not isinstance(self.upstream, AlmalinuxRpmUpstreamSpec):
                 raise ValueError(
-                    "AlmaLinux-backed RedisRecipe requires AlmalinuxRpmUpstreamSpec upstream"
+                    "AlmaLinux-backed RedisRecipe requires AlmalinuxRpmUpstreamSpec or FreexianEltsSourceUpstreamSpec upstream"
                 )
             if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
                 raise ValueError(
@@ -1695,6 +1897,9 @@ class RedisRecipe(StrictModel):
 
     def is_almalinux(self) -> bool:
         return isinstance(self.base_image, AlmalinuxBaseImageSpec)
+
+    def is_freexian_elts_source(self) -> bool:
+        return isinstance(self.upstream, FreexianEltsSourceUpstreamSpec)
 
     def base_srpm_release_tag(self) -> str:
         if not isinstance(self.base_image, AlmalinuxBaseImageSpec):
@@ -2349,6 +2554,7 @@ def has_almalinux_base_image(recipe: Recipe) -> bool:
 MysqlRecipe.model_rebuild()
 MysqlBackupRecipe.model_rebuild()
 MysqlClusterRecipe.model_rebuild()
+RuntimePhpRecipe.model_rebuild()
 RedisRecipe.model_rebuild()
 
 
@@ -2556,6 +2762,18 @@ def validate_repo_references(repo_root: Path, recipe: Recipe) -> None:
                 f"{recipe.licensing.primary_license!r}"
             )
     if isinstance(recipe, RuntimePhpRecipe):
+        if recipe.is_almalinux():
+            php_dir = (resolved_root / "images" / "runtime-php" / recipe.series).resolve()
+            for req_file in (
+                resolved_root / "images" / "common" / "LICENSE-APACHE-2.0",
+                resolved_root / "images" / "runtime-php" / "common" / "SOURCE-OFFER.txt",
+                php_dir / "scripts" / "docker-php-ext-enable",
+                php_dir / "scripts" / "apache2-foreground",
+            ):
+                if not req_file.is_file() or req_file.stat().st_size == 0:
+                    raise FileNotFoundError(
+                        f"Missing or empty EL8 RuntimePhp {recipe.series} artifact/legal document: {req_file}"
+                    )
         patches_root = (resolved_root / "images" / "runtime-php" / "common" / "patches").resolve()
         for patch_ref in recipe.upstream.extra_patches:
             patch_file = (patches_root / patch_ref.file).resolve()

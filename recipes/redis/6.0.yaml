@@ -1,0 +1,86 @@
+schema_version: 1
+product_type: redis
+series: "6.0"
+org: web-casa
+image_repo: redis-compat
+revision: 1
+architectures:
+  - linux/amd64
+  - linux/arm64
+variants:
+  - standard
+base_image:
+  repository: docker.io/library/almalinux
+  tag: 9-minimal
+  digest: sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e
+  el_major: 9
+  el_minor: "9.9"
+  glibc_version: "2.34"
+  openssl_series: "3.5"
+  gpg_key_url: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9
+  gpg_key_fingerprint: BF18AC2876178908D6E71267D36CB86CB86B3716
+upstream:
+  provider: Freexian Debian 11 ELTS (bullseye) Public Source
+  maintenance_tier: customer_driven_elts
+  maintenance_note: >-
+    Source-compiled on Full-Life AlmaLinux 9 minimal (through 2032-05, zero EOL Debian 11 runtime
+    packages) from pre-RSALv2 BSD-3-Clause Redis 6.0.16 with all 16 Freexian Debian 11 ELTS
+    security patches (5:6.0.16-1+deb11u10, ELA-1831-1) applied at --fuzz=0; customer-driven
+    best-effort ELTS security maintenance through 2031-06.
+  support_until: "2031-06"
+  source_name: redis
+  suite: bullseye
+  component: main
+  package_version: 5:6.0.16-1+deb11u10
+  upstream_base_version: "6.0.16"
+  archive_base_url: https://deb.freexian.com/extended-lts
+  gpg_key_url: https://deb.freexian.com/extended-lts/archive-key.gpg
+  gpg_key_sha256: a0b22152fdf1942f49cc1559ec4598bae8d8954da9ed38662d15b97a60909db8
+  gpg_key_fingerprint: AB597C4F6F3380BD4B2BEBC2A07310D369055D5A
+  advisory_feed_url: https://www.freexian.com/lts/extended/updates/index.xml
+  security_tracker_url: https://security-tracker.debian.org/tracker/source-package/redis
+  security_patch_boundary: 0009-Send-the-readiness-notification-when-we-are-ready-to.patch
+  source_files:
+    - filename: redis_6.0.16-1+deb11u10.dsc
+      url: https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16-1+deb11u10.dsc
+      sha256: 57a24ed7036b9e2757a319dc00ce9e3c4e859e47897050c4baea8c25ffd2d068
+    - filename: redis_6.0.16.orig.tar.gz
+      url: https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16.orig.tar.gz
+      sha256: 8bea58a468bb67bedc92d8c2e44c170e42e6ea02527cbc5d233e92e8d78d1b99
+    - filename: redis_6.0.16-1+deb11u10.debian.tar.xz
+      url: https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16-1+deb11u10.debian.tar.xz
+      sha256: 56eb4c939fa10e002019fa9566b84d12d3590e3897ea180cc8aca3bea952fe24
+  recent_elas:
+    - ELA-1831-1
+    - ELA-1795-1
+    - ELA-1537-1
+    - ELA-1481-1
+    - ELA-1420-1
+  explicit_cve_ids:
+    - CVE-2022-24834
+    - CVE-2022-35977
+    - CVE-2022-36021
+    - CVE-2023-25155
+    - CVE-2023-28856
+    - CVE-2023-45145
+    - CVE-2024-31228
+    - CVE-2024-46981
+    - CVE-2025-21605
+    - CVE-2025-32023
+    - CVE-2025-46817
+    - CVE-2025-46819
+    - CVE-2025-48367
+    - CVE-2025-49844
+    - CVE-2026-66373
+    - CVE-2026-81934
+  post_eol_cve_count: 16
+licensing:
+  primary_license: BSD-3-Clause
+  entrypoint_upstream: https://github.com/docker-library/redis
+  entrypoint_commit: 6a0352007d6aee0155b1c026203a873268707611
+  written_offer_years: 3
+tags:
+  immutable: 6.0.16-deb11u10-el9-r1
+  floating:
+    - "6.0"
+    - "6.0-el9"

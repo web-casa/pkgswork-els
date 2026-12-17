@@ -70,6 +70,7 @@ from openels.watch import (
     BaseImageUpdate,
     BaseWatchReport,
     DebianWatchResult,
+    FreexianEltsWatchResult,
     MysqlWatchResult,
     PerconaClusterWatchResult,
     PerconaXtrabackupWatchResult,
@@ -84,8 +85,10 @@ from openels.watch import (
     apply_watch_report,
     compare_deb_versions,
     format_debian_immutable_tag,
+    format_freexian_elts_immutable_tag,
     format_mysql_immutable_tag,
     parse_debian_sources_stanza,
+    parse_freexian_sources_stanza,
     parse_ubuntu_usn_oval_xml,
     watch_almalinux_recipe,
     watch_mysql_recipe,
@@ -100,15 +103,17 @@ ALLOWED_BASE_REPOS = {
 
 def test_all_committed_recipes_validate(repo_root: Path) -> None:
     recipes = load_all_recipes(repo_root)
-    assert len(recipes) >= 12
+    assert len(recipes) >= 17
     types = {(r.product_type, r.series) for _, r in recipes}
     assert ("mysql", "5.7") in types
     assert ("mysql", "8.0") in types
+    assert ("runtime-php", "5.6") in types
     assert ("runtime-php", "7.4") in types
     assert ("runtime-php", "8.0") in types
     assert ("runtime-php", "8.1") in types
     assert ("runtime-php", "8.2") in types
     assert ("nginx", "1.24") in types
+    assert ("redis", "6.0") in types
     assert ("redis", "6.2") in types
     assert ("redis", "7.0") in types
     assert ("postgres", "12") in types
@@ -1313,7 +1318,7 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "web-casa/pkgswork-els" in catalog["oidc_identity_regex"]
 
     stacks = catalog["stacks"]
-    assert len(stacks) == 15
+    assert len(stacks) == 17
     expected_slugs = {
         "mysql-5.7",
         "mysql-8.0",
@@ -1323,9 +1328,11 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
         "postgres-12",
         "postgres-13",
         "python-3.9",
+        "redis-6.0",
         "redis-6.2",
         "redis-7.0",
         "ruby-3.0",
+        "php-5.6",
         "php-7.4",
         "php-8.0",
         "php-8.1",
@@ -1366,6 +1373,7 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "images/mysql-backup/8.0/SOURCE-OFFER.txt" in legal_md
     assert "images/mysql-cluster/8.0/SOURCE-OFFER.txt" in legal_md
     assert "images/ruby/3.0/SOURCE-OFFER.txt" in legal_md
+    assert "images/redis/6.0/SOURCE-OFFER.txt" in legal_md
     assert "images/runtime-php/common/SOURCE-OFFER.txt" in legal_md
     assert "PHASE2_4_MULTI_ELS_PLAN.md" in legal_md
     assert "LEGAL_AND_COMPLIANCE.md" in phase2_md
@@ -3156,6 +3164,283 @@ def test_mysql_cluster_80_recipe_trademark_sbom_vex_copyleft_and_watch(repo_root
     mc_b = load_recipe(dst)
     assert isinstance(mc_b, MysqlClusterRecipe)
     assert mc_b.tags.immutable == "8.0.46-37.1-el9-r2"
+
+
+def test_redis_60_freexian_elts_recipe_sbom_vex_copyleft_and_watch(repo_root: Path, tmp_path: Path) -> None:
+    r60_path = repo_root / "recipes" / "redis" / "6.0.yaml"
+    r60 = load_recipe(r60_path, validate_filename=True)
+    assert isinstance(r60, RedisRecipe)
+    assert r60.is_freexian_elts_source()
+    assert not is_almalinux_recipe(r60)
+    assert r60.full_image_repo() == "ghcr.io/web-casa/redis-compat"
+    assert r60.base_srpm_release_tag() == "srpms-almalinux9-4af44be4e5e2"
+    assert r60.tags.immutable == "6.0.16-deb11u10-el9-r1"
+    assert r60.upstream.package_version == "5:6.0.16-1+deb11u10"
+    assert len(r60.upstream.source_files) == 3
+    assert len(r60.upstream.explicit_cve_ids) == 16
+    validate_repo_references(repo_root, r60)
+
+    # Formatter + Freexian Sources.gz stanza parser
+    assert format_freexian_elts_immutable_tag("5:6.0.16-1+deb11u10", 9, 1) == "6.0.16-deb11u10-el9-r1"
+    assert format_freexian_elts_immutable_tag("5:6.0.16-1+deb11u11", 9, 2) == "6.0.16-deb11u11-el9-r2"
+    sample_sources = """Package: other
+Version: 1.0-1
+
+Package: redis
+Version: 5:6.0.16-1+deb11u10
+Directory: pool/main/r/redis
+Checksums-Sha256:
+ 83cf166e3d355689b6e0d4137b1224f9b0b1279b9c7a495055f236d313ef7e2a 2289 redis_6.0.16-1+deb11u10.dsc
+ 424d587f6814925783be8261be31bf4426707827d42989e894be1fb6b44b19ef 2441406 redis_6.0.16.orig.tar.gz
+ c70e719897797d19be9c1009996f6270e5f23210b376fb9797875df9e964b0a9 54444 redis_6.0.16-1+deb11u10.debian.tar.xz
+"""
+    parsed = parse_freexian_sources_stanza(
+        sample_sources, "redis", "https://deb.freexian.com/extended-lts", series_prefix="6.0"
+    )
+    assert parsed is not None
+    parsed_ver, parsed_files = parsed
+    assert parsed_ver == "5:6.0.16-1+deb11u10"
+    assert len(parsed_files) == 3
+    assert parsed_files[0].url.startswith("https://deb.freexian.com/extended-lts/pool/main/r/redis/")
+
+    # Custom SPDX + OpenVEX
+    digest = "sha256:" + "d" * 64
+    ref = f"{r60.full_image_repo()}:{r60.tags.immutable}"
+    syft_stub = {"SPDXID": "SPDXRef-DOCUMENT", "documentDescribes": ["SPDXRef-Root"], "packages": [], "relationships": []}
+    merged = merge_custom_spdx(syft_stub, r60, ref, digest)
+    assert any(p["SPDXID"] == "SPDXRef-OpenELS-redis-compat-6-0" for p in merged["packages"])
+    vex = generate_openvex(
+        recipe=r60,
+        image_ref=ref,
+        image_digest=digest,
+        vuln_ids=["CVE-2026-81934", "CVE-2026-66373"],
+        verified_fixed_ids={"CVE-2026-81934", "CVE-2026-66373"},
+    )
+    assert len(vex["statements"]) == 2
+    assert all(s["status"] == "fixed" for s in vex["statements"])
+
+    # RPM Copyleft manifest includes 3 Freexian ELTS primary archives + 100% EL9 SRPMs
+    rpm_rows = parse_rpm_inspection_tsv(
+        "glibc\t0:2.34-290.el9_9.3\tx86_64\tglibc-2.34-290.el9_9.3.src.rpm\tLGPL-2.1-or-later\n"
+    )
+    srpm_idx = {
+        "base_image_digest": r60.base_image.digest,
+        "base_release_tag": r60.base_srpm_release_tag(),
+        "base_bundle_name": f"{r60.base_srpm_release_tag()}-copyleft-srpms.tar",
+        "base_bundle_sha256": "1" * 64,
+        "base_bundle_reused": True,
+        "app_release_tag": f"redis-{r60.tags.immutable}",
+        "incremental_bundle_name": None,
+        "incremental_bundle_sha256": None,
+        "srpms": [
+            {
+                "filename": "glibc-2.34-290.el9_9.3.src.rpm",
+                "sha256": "2" * 64,
+                "size_bytes": 1000,
+                "repo_id": "baseos",
+                "layer": "base",
+                "downloaded_and_bundled": True,
+                "archive_release_tag": r60.base_srpm_release_tag(),
+                "archive_asset_name": f"{r60.base_srpm_release_tag()}-copyleft-srpms.tar",
+                "upstream_url": "https://vault.almalinux.org/9.9/BaseOS/Source/Packages/glibc-2.34-290.el9_9.3.src.rpm",
+            }
+        ],
+    }
+    manifest = build_rpm_copyleft_source_manifest(
+        recipe=r60,
+        recipe_rel_path="recipes/redis/6.0.yaml",
+        image_ref=ref,
+        image_digest=digest,
+        packages=rpm_rows,
+        srpm_archive_index=srpm_idx,
+        primary_source_sha256s={sf.filename: sf.sha256 for sf in r60.upstream.source_files},
+        require_complete_archive=True,
+    )
+    assert len(manifest["primary_source_archives"]) == 3
+    assert manifest["copyleft_srpms_archived_count"] == 1
+    assert manifest["copyleft_srpms_missing_archive_count"] == 0
+
+    # apply_watch_report updates Freexian ELTS Redis recipe cleanly
+    work = tmp_path / "repo_r60"
+    dst = work / "recipes" / "redis" / "6.0.yaml"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(r60_path.read_text(encoding="utf-8"), encoding="utf-8")
+    wrep = WatchReport(
+        checked_at="2026-12-20T00:00:00Z",
+        redis=[
+            FreexianEltsWatchResult(
+                recipe_path="recipes/redis/6.0.yaml",
+                series="6.0",
+                suite="bullseye",
+                component="main",
+                current_version="5:6.0.16-1+deb11u10",
+                latest_version="5:6.0.16-1+deb11u11",
+                evaluated_version="5:6.0.16-1+deb11u11",
+                update_available=True,
+                source_files=[
+                    {
+                        "url": "https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16-1+deb11u11.dsc",
+                        "filename": "redis_6.0.16-1+deb11u11.dsc",
+                        "sha256": "a" * 64,
+                    },
+                    {
+                        "url": "https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16.orig.tar.gz",
+                        "filename": "redis_6.0.16.orig.tar.gz",
+                        "sha256": "b" * 64,
+                    },
+                    {
+                        "url": "https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16-1+deb11u11.debian.tar.xz",
+                        "filename": "redis_6.0.16-1+deb11u11.debian.tar.xz",
+                        "sha256": "c" * 64,
+                    },
+                ],
+                recent_elas=["ELA-1999-1"],
+            )
+        ],
+    )
+    assert len(apply_watch_report(work, wrep)) == 1
+    r60_u = load_recipe(dst)
+    assert isinstance(r60_u, RedisRecipe)
+    assert r60_u.upstream.package_version == "5:6.0.16-1+deb11u11"
+    assert r60_u.tags.immutable == "6.0.16-deb11u11-el9-r1"
+
+    # apply_base_report cleanly bumps revision on EL9 base digest rotation
+    base_rep = BaseWatchReport(
+        checked_at="2026-12-21T00:00:00Z",
+        updates=[
+            BaseImageUpdate(
+                recipe_path="recipes/redis/6.0.yaml",
+                repository="docker.io/library/almalinux",
+                tag="9-minimal",
+                current_digest=r60_u.base_image.digest,
+                latest_digest="sha256:" + "7" * 64,
+                current_snapshot=None,
+                proposed_snapshot=None,
+                update_available=True,
+            )
+        ],
+    )
+    assert len(apply_base_report(work, base_rep)) == 1
+    r60_b = load_recipe(dst)
+    assert isinstance(r60_b, RedisRecipe)
+    assert r60_b.tags.immutable == "6.0.16-deb11u11-el9-r2"
+
+
+def test_runtime_php_56_el8_recipe_clause4_sbom_copyleft_and_watch(repo_root: Path, tmp_path: Path) -> None:
+    p56_path = repo_root / "recipes" / "runtime-php" / "5.6.yaml"
+    p56 = load_recipe(p56_path, validate_filename=True)
+    assert isinstance(p56, RuntimePhpRecipe)
+    assert p56.is_almalinux()
+    assert not is_almalinux_recipe(p56)
+    assert p56.full_image_repo() == "ghcr.io/web-casa/els-for-php"
+    assert p56.base_srpm_release_tag() == "srpms-almalinux8-771e3223b490"
+    assert p56.variants == ["cli", "fpm", "apache"]
+    assert p56.immutable_tag("cli") == "5.6.40-sec20261204-cli-r1"
+    assert p56.floating_tag("apache") == "5.6-apache"
+    validate_repo_references(repo_root, p56)
+
+    # Gate G5 PHP License 3.01 Clause 4 still enforced on EL8 PHP 5.6
+    raw = yaml.safe_load(p56_path.read_text(encoding="utf-8"))
+    bad = copy.deepcopy(raw)
+    bad["image_repo"] = "php-56-els"
+    with pytest.raises(ValidationError, match="PHP License 3.01 Clause 4"):
+        RECIPE_ADAPTER.validate_python(bad)
+
+    # RPM Copyleft manifest for EL8 PHP 5.6
+    digest = "sha256:" + "5" * 64
+    ref = f"{p56.full_image_repo()}:{p56.immutable_tag('cli')}"
+    rpm_rows = parse_rpm_inspection_tsv(
+        "glibc\t0:2.28-251.el8_10.30\tx86_64\tglibc-2.28-251.el8_10.30.src.rpm\tLGPLv2+ and LGPLv2+ with exceptions\n"
+    )
+    srpm_idx = {
+        "base_image_digest": p56.base_image.digest,
+        "base_release_tag": p56.base_srpm_release_tag(),
+        "base_bundle_name": f"{p56.base_srpm_release_tag()}-copyleft-srpms.tar",
+        "base_bundle_sha256": "1" * 64,
+        "base_bundle_reused": True,
+        "app_release_tag": "runtime-5.6.40-sec20261204",
+        "incremental_bundle_name": None,
+        "incremental_bundle_sha256": None,
+        "srpms": [
+            {
+                "filename": "glibc-2.28-251.el8_10.30.src.rpm",
+                "sha256": "2" * 64,
+                "size_bytes": 1000,
+                "repo_id": "baseos",
+                "layer": "base",
+                "downloaded_and_bundled": True,
+                "archive_release_tag": p56.base_srpm_release_tag(),
+                "archive_asset_name": f"{p56.base_srpm_release_tag()}-copyleft-srpms.tar",
+                "upstream_url": "https://vault.almalinux.org/8.10/BaseOS/Source/Packages/glibc-2.28-251.el8_10.30.src.rpm",
+            }
+        ],
+    }
+    manifest = build_rpm_copyleft_source_manifest(
+        recipe=p56,
+        recipe_rel_path="recipes/runtime-php/5.6.yaml",
+        image_ref=ref,
+        image_digest=digest,
+        packages=rpm_rows,
+        srpm_archive_index=srpm_idx,
+        require_complete_archive=True,
+    )
+    assert manifest["package_manager"] == "rpm"
+    assert manifest["copyleft_srpms_archived_count"] == 1
+    assert manifest["copyleft_srpms_missing_archive_count"] == 0
+
+    # apply_watch_report updates commit/patch_level WITHOUT injecting apt_snapshot on EL8 base_image
+    work = tmp_path / "repo_p56"
+    dst = work / "recipes" / "runtime-php" / "5.6.yaml"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(p56_path.read_text(encoding="utf-8"), encoding="utf-8")
+    wrep = WatchReport(
+        checked_at="2026-12-20T00:00:00Z",
+        runtime_php=[
+            RuntimePhpWatchResult(
+                recipe_path="recipes/runtime-php/5.6.yaml",
+                series="5.6",
+                branch="PHP-5.6-security-backports-openssl11",
+                current_commit=p56.upstream.commit,
+                latest_commit="a" * 40,
+                evaluated_commit="a" * 40,
+                commit_date="2026-12-20T10:00:00Z",
+                patch_level="sec20261220",
+                ancestor_status="ahead",
+                history_rewritten=False,
+                update_available=True,
+            )
+        ],
+    )
+    assert len(apply_watch_report(work, wrep)) == 1
+    p56_u = load_recipe(dst)
+    assert isinstance(p56_u, RuntimePhpRecipe)
+    assert p56_u.is_almalinux()
+    assert p56_u.upstream.commit == "a" * 40
+    assert p56_u.upstream.patch_level == "sec20261220"
+    assert "apt_snapshot" not in yaml.safe_load(dst.read_text(encoding="utf-8"))["base_image"]
+
+    # apply_base_report cleanly bumps revision on EL8 base digest rotation
+    base_rep = BaseWatchReport(
+        checked_at="2026-12-21T00:00:00Z",
+        updates=[
+            BaseImageUpdate(
+                recipe_path="recipes/runtime-php/5.6.yaml",
+                repository="docker.io/library/almalinux",
+                tag="8-minimal",
+                current_digest=p56_u.base_image.digest,
+                latest_digest="sha256:" + "6" * 64,
+                current_snapshot=None,
+                proposed_snapshot=None,
+                update_available=True,
+            )
+        ],
+    )
+    assert len(apply_base_report(work, base_rep)) == 1
+    p56_b = load_recipe(dst)
+    assert isinstance(p56_b, RuntimePhpRecipe)
+    assert p56_b.revision == 2
+    assert p56_b.immutable_tag("cli") == "5.6.40-sec20261220-cli-r2"
+
 
 
 

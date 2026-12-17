@@ -17,6 +17,7 @@ on:
           - mysql-backup-8.0
           - mysql-cluster-8.0
           - nginx-1.24
+          - redis-6.0
           - redis-6.2
           - redis-7.0
           - postgres-12
@@ -24,6 +25,7 @@ on:
           - python-3.9
           - ruby-3.0
           - runtime-all
+          - runtime-5.6
           - runtime-7.4
           - runtime-8.0
           - runtime-8.1
@@ -82,7 +84,9 @@ jobs:
             images/runtime-php/common/scripts/docker-php-ext-configure \
             images/runtime-php/common/scripts/docker-php-ext-install \
             images/runtime-php/common/scripts/docker-php-ext-enable \
-            images/runtime-php/common/scripts/apache2-foreground
+            images/runtime-php/common/scripts/apache2-foreground \
+            images/runtime-php/5.6/scripts/docker-php-ext-enable \
+            images/runtime-php/5.6/scripts/apache2-foreground
 
       - name: Hadolint all rendered Dockerfiles
         uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
@@ -204,7 +208,7 @@ jobs:
                       selected_mysql_cluster.update(mysql_cluster_series)
                   if f.startswith(("recipes/nginx/", "images/nginx/", "tests/test_nginx_container.py")):
                       selected_nginx.update(nginx_series)
-                  if f.startswith(("recipes/redis/", "images/redis/", "tests/test_redis_container.py", "tests/test_redis62_container.py")):
+                  if f.startswith(("recipes/redis/", "images/redis/", "tests/test_redis_container.py", "tests/test_redis62_container.py", "tests/test_redis60_container.py")):
                       selected_redis.update(redis_series)
                   if f.startswith(("recipes/postgres/", "images/postgres/", "tests/test_postgres_container.py", "tests/test_postgres12_container.py")):
                       selected_postgres.update(postgres_series)
@@ -538,7 +542,10 @@ jobs:
           SERIES: ${{ matrix.series }}
         run: |
           set -eux
-          if [ "${SERIES}" = "6.2" ]; then
+          if [ "${SERIES}" = "6.0" ]; then
+            OPENELS_REDIS60_IMAGE="openels-pr/redis-compat:${SERIES}" \
+              uv run --project tools pytest -v -m container tests/test_redis60_container.py
+          elif [ "${SERIES}" = "6.2" ]; then
             OPENELS_REDIS62_IMAGE="openels-pr/redis-compat:${SERIES}" \
               uv run --project tools pytest -v -m container tests/test_redis62_container.py
           else

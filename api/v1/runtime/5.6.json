@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "slug": "php-5.6",
+  "product_type": "runtime-php",
+  "series": "5.6",
+  "recipe": "recipes/runtime-php/5.6.yaml",
+  "repository": "ghcr.io/web-casa/els-for-php",
+  "architectures": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "variants": [
+    {
+      "variant": "cli",
+      "immutable_tag": "5.6.40-sec20261204-cli-r1",
+      "floating_tag": "5.6-cli",
+      "dockerfile": "images/runtime-php/5.6/cli/Dockerfile"
+    },
+    {
+      "variant": "fpm",
+      "immutable_tag": "5.6.40-sec20261204-fpm-r1",
+      "floating_tag": "5.6-fpm",
+      "dockerfile": "images/runtime-php/5.6/fpm/Dockerfile"
+    },
+    {
+      "variant": "apache",
+      "immutable_tag": "5.6.40-sec20261204-apache-r1",
+      "floating_tag": "5.6-apache",
+      "dockerfile": "images/runtime-php/5.6/apache/Dockerfile"
+    }
+  ],
+  "base_image": {
+    "repository": "docker.io/library/almalinux",
+    "tag": "8-minimal",
+    "digest": "sha256:771e3223b49005328247f22e21f41164dab2f5c3f80ba06f6f970cfd0fb3691a",
+    "el_major": 8,
+    "el_minor": "8.10",
+    "glibc_version": "2.28",
+    "openssl_series": "1.1",
+    "gpg_key_url": "https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-8",
+    "gpg_key_fingerprint": "BC5EDDCADF502C077F1582882AE81E8ACED7258B"
+  },
+  "upstream": {
+    "provider": "remicollet/php-src-security (OpenSSL 1.1 EL8)",
+    "maintenance_note": "Independent community build from Remi Collet PHP-5.6-security-backports-openssl11 on AlmaLinux 8 minimal with Red Hat/AlmaLinux security-maintained OpenSSL 1.1.1k through 2029-05-31 (classical TLS 1.2/1.3 only); best-effort cadence may trail PHP 7.0-8.2 backports by 1-2 weeks; not affiliated with or endorsed by The PHP Group.",
+    "repository": "https://github.com/remicollet/php-src-security",
+    "branch": "PHP-5.6-security-backports-openssl11",
+    "commit": "4b327540305e4468802e752ed55db708277d9891",
+    "commit_date": "2026-12-04T13:38:05Z",
+    "upstream_base_version": "5.6.40",
+    "patch_level": "sec20261204",
+    "backported_ghsa_count": 50,
+    "backported_cve_count": 87,
+    "openssl3_native": false,
+    "extra_patches": []
+  },
+  "deduplicated_base_srpm_release_tag": "srpms-almalinux8-771e3223b490",
+  "known_limitations": [
+    "Built on AlmaLinux 8.10 minimal (glibc 2.28) linked against Red Hat/AlmaLinux security-maintained OpenSSL 1.1.1k through 2029-05-31 (classical TLS 1.2/1.3 only; no NIST ML-KEM/ML-DSA post-quantum algorithms), matching Remi's EL8 toolchain because PHP 5.6 does not support OpenSSL 3.x.",
+    "Security backports come from remicollet/php-src-security (branch PHP-5.6-security-backports-openssl11) on a community best-effort basis and may trail newer PHP 7.0–8.2 backport drops by 1–2 weeks; migrate legacy apps to supported PHP 8.2+ when feasible.",
+    "The apache variant runs AlmaLinux 8 httpd with mpm_prefork + mod_php5 (libphp5.so), UID/GID 33 www-data, /var/www/html DocumentRoot, and a drop-in apache2-foreground wrapper (Apache configuration files live under /etc/httpd rather than Debian /etc/apache2).",
+    "Includes a PHP 5.6-compatible docker-php-ext-enable script that writes explicit .so suffixes (required by PHP < 7.2) so `docker-php-ext-install mysql mysqli pdo_mysql opcache` works drop-in."
+  ],
+  "licensing": {
+    "primary_license": "PHP-3.01",
+    "helper_scripts_upstream": "https://github.com/docker-library/php",
+    "helper_scripts_commit": "6c58a766fb7ecb61a99803a05f2a41998cef2c29",
+    "helper_scripts_license": "MIT",
+    "php_group_written_permission_ref": null,
+    "written_offer_years": 3
+  },
+  "disclaimer": "Independent community build named 'OpenELS for PHP' per PHP License 3.01 Clause 4 ('Foo for PHP'); not affiliated with or endorsed by The PHP Group, AlmaLinux OS Foundation, or Red Hat, Inc."
+}

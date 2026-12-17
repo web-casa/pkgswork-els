@@ -205,6 +205,20 @@ def postgres13_image() -> str:
 
 
 @pytest.fixture(scope="session")
+def redis60_image() -> str:
+    override = os.environ.get("OPENELS_REDIS60_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/redis-compat:6.0"
+    run_cmd(
+        ["docker", "build", "-f", "redis/6.0/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=900,
+    )
+    return tag
+
+
+@pytest.fixture(scope="session")
 def redis62_image() -> str:
     override = os.environ.get("OPENELS_REDIS62_IMAGE")
     if override:

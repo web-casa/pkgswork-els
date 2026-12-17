@@ -45,6 +45,7 @@ from openels.verify_source import (
     archive_almalinux_copyleft_srpms,
     verify_almalinux_sources,
     verify_debian_sources,
+    verify_freexian_elts_sources,
     verify_mysql_sources,
     verify_percona_mysql_sources,
 )
@@ -52,6 +53,7 @@ from openels.watch import (
     AlmalinuxWatchResult,
     BaseWatchReport,
     DebianWatchResult,
+    FreexianEltsWatchResult,
     MysqlWatchResult,
     PerconaClusterWatchResult,
     PerconaMysqlWatchResult,
@@ -280,7 +282,25 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
                     advisory_details.update(n.canonical_cve_cross_check)
         elif isinstance(recipe, RedisRecipe):
             recipe_path_norm = Path(args.recipe).as_posix()
-            if is_almalinux_recipe(recipe):
+            if recipe.is_freexian_elts_source():
+                for r_elts in wdata.redis:
+                    if not isinstance(r_elts, FreexianEltsWatchResult):
+                        continue
+                    if r_elts.series == recipe.series:
+                        matched = True
+                        if (
+                            r_elts.current_version != recipe.upstream.package_version
+                            or r_elts.evaluated_version != recipe.upstream.package_version
+                        ):
+                            raise ValueError(
+                                f"Refusing OpenVEX generation for redis/{recipe.series}: watch report "
+                                f"evaluated_version={r_elts.evaluated_version!r} does not match recipe "
+                                f"package_version={recipe.upstream.package_version!r}."
+                            )
+                        vuln_ids.extend(r_elts.explicit_cve_ids)
+                        verified_fixed_ids.update(r_elts.verified_fixed_cves)
+                        advisory_details.update(r_elts.advisory_details)
+            elif is_almalinux_recipe(recipe):
                 assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
                 for r_el in wdata.redis:
                     if not isinstance(r_el, AlmalinuxWatchResult):
@@ -451,7 +471,16 @@ def _cmd_gpl_manifest(args: argparse.Namespace) -> int:
     if has_almalinux_base_image(recipe):
         assert isinstance(
             recipe,
-            (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe, MysqlBackupRecipe, MysqlClusterRecipe),
+            (
+                PostgresRecipe,
+                RedisRecipe,
+                PythonRecipe,
+                RubyRecipe,
+                MysqlRecipe,
+                MysqlBackupRecipe,
+                MysqlClusterRecipe,
+                RuntimePhpRecipe,
+            ),
         )
         if args.rpm_tsv:
             rpm_packages = parse_rpm_inspection_tsv(Path(args.rpm_tsv).read_text(encoding="utf-8"))
@@ -517,7 +546,16 @@ def _cmd_archive_srpms(args: argparse.Namespace) -> int:
         raise ValueError(f"archive-srpms supports AlmaLinux-backed recipes only, got {recipe.product_type!r}")
     assert isinstance(
         recipe,
-        (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe, MysqlBackupRecipe, MysqlClusterRecipe),
+        (
+            PostgresRecipe,
+            RedisRecipe,
+            PythonRecipe,
+            RubyRecipe,
+            MysqlRecipe,
+            MysqlBackupRecipe,
+            MysqlClusterRecipe,
+            RuntimePhpRecipe,
+        ),
     )
     assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
 
@@ -590,6 +628,13 @@ def _cmd_verify_source(args: argparse.Namespace) -> int:
             download=args.download,
             require_gpg=args.require_gpg,
             download_rpms=args.download_rpms,
+        )
+    elif isinstance(recipe, RedisRecipe) and recipe.is_freexian_elts_source():
+        results = verify_freexian_elts_sources(
+            recipe=recipe,
+            out_dir=Path(args.out_dir) if args.out_dir else None,
+            download=args.download,
+            require_gpg=args.require_gpg,
         )
     elif isinstance(recipe, RedisRecipe):
         results = verify_debian_sources(

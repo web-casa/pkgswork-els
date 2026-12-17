@@ -21,6 +21,7 @@ import httpx
 from openels.models import (
     ALLOWED_ALMALINUX_REPO_HOSTS,
     ALLOWED_DEBIAN_SOURCE_HOSTS,
+    ALLOWED_FREEXIAN_ELTS_HOSTS,
     ALLOWED_PERCONA_ARCHIVE_HOSTS,
     ALLOWED_UBUNTU_SOURCE_HOSTS,
     SAFE_FILENAME_RE,
@@ -28,6 +29,7 @@ from openels.models import (
     SHA256_HEX_RE,
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
+    FreexianEltsSourceUpstreamSpec,
     MysqlBackupRecipe,
     MysqlClusterRecipe,
     MysqlRecipe,
@@ -39,6 +41,7 @@ from openels.models import (
     PythonRecipe,
     RedisRecipe,
     RubyRecipe,
+    RuntimePhpRecipe,
     atomic_write_text,
     has_almalinux_base_image,
     is_almalinux_recipe,
@@ -205,10 +208,11 @@ def _verify_inrelease_chain(
     package_version: str,
     keyring: Path,
     allowed_hosts: frozenset[str],
+    sources_filename: str = "Sources.xz",
 ) -> dict[str, tuple[str, int]]:
-    """Anchor source archive checksums to a GPG-signed InRelease -> Sources.xz trust chain."""
+    """Anchor source archive checksums to a GPG-signed InRelease -> Sources.{xz,gz} trust chain."""
     inrelease_url = f"{base_url}/InRelease"
-    rel_sources = f"{component}/source/Sources.xz"
+    rel_sources = f"{component}/source/{sources_filename}"
     sources_url = f"{base_url}/{rel_sources}"
 
     r_rel = _request_with_safe_redirects(client, "GET", inrelease_url, allowed_hosts)
@@ -239,11 +243,11 @@ def _verify_inrelease_chain(
     actual_src_sha = hashlib.sha256(src_bytes).hexdigest()
     if actual_src_sha != expected_src_sha or len(src_bytes) != expected_src_size:
         raise RuntimeError(
-            f"Signed Sources.xz integrity mismatch for {sources_url}: "
+            f"Signed {sources_filename} integrity mismatch for {sources_url}: "
             f"expected ({expected_src_sha}, {expected_src_size}B), got ({actual_src_sha}, {len(src_bytes)}B)"
         )
 
-    sources_text = decompress_bounded(src_bytes, "Sources.xz").decode("utf-8", errors="replace")
+    sources_text = decompress_bounded(src_bytes, sources_filename).decode("utf-8", errors="replace")
     return parse_sources_index_checksums(sources_text, source_name, package_version)
 
 
@@ -554,6 +558,105 @@ def verify_debian_sources(
             raise
 
 
+def verify_freexian_elts_sources(
+    recipe: RedisRecipe,
+    out_dir: Path | None = None,
+    download: bool = False,
+    require_gpg: bool = False,
+) -> dict[str, str]:
+    """Verify reachability (HEAD) or download + GPG/SHA-256 verify Freexian Debian ELTS source archives."""
+    if not recipe.is_freexian_elts_source():
+        raise ValueError(
+            f"verify_freexian_elts_sources requires FreexianEltsSourceUpstreamSpec, got {type(recipe.upstream).__name__}"
+        )
+    assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+    results: dict[str, str] = {}
+    with httpx.Client(timeout=60.0, follow_redirects=False) as client:
+        if not download:
+            for sf in recipe.upstream.source_files:
+                r = _request_with_safe_redirects(client, "HEAD", sf.url, ALLOWED_FREEXIAN_ELTS_HOSTS)
+                r.raise_for_status()
+                results[sf.filename] = (
+                    f"HTTP {r.status_code} ({r.headers.get('content-length', 'unknown')} bytes)"
+                )
+            r_key = _request_with_safe_redirects(
+                client, "HEAD", recipe.upstream.gpg_key_url, ALLOWED_FREEXIAN_ELTS_HOSTS
+            )
+            r_key.raise_for_status()
+            results["archive-key.gpg"] = (
+                f"HTTP {r_key.status_code} ({r_key.headers.get('content-length', 'unknown')} bytes)"
+            )
+            return results
+
+        if out_dir is None:
+            raise ValueError("out_dir is required when download=True")
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        signed_archive_checksums: dict[str, tuple[str, int]] | None = None
+        with tempfile.TemporaryDirectory(prefix="openels-freexian-gpg-") as td:
+            key_resp = _request_with_safe_redirects(
+                client, "GET", recipe.upstream.gpg_key_url, ALLOWED_FREEXIAN_ELTS_HOSTS
+            )
+            key_resp.raise_for_status()
+            key_bytes = key_resp.content
+            actual_key_sha = hashlib.sha256(key_bytes).hexdigest()
+            if actual_key_sha != recipe.upstream.gpg_key_sha256:
+                raise RuntimeError(
+                    f"Freexian ELTS archive GPG key SHA256 mismatch: "
+                    f"expected {recipe.upstream.gpg_key_sha256}, got {actual_key_sha}"
+                )
+            keyring_path = Path(td) / "freexian-elts.gpg"
+            _dearmor_and_verify_gpg_key(key_bytes, recipe.upstream.gpg_key_fingerprint, keyring_path)
+            base_url = f"{recipe.upstream.archive_base_url.rstrip('/')}/dists/{recipe.upstream.suite}"
+            signed_archive_checksums = _verify_inrelease_chain(
+                client,
+                base_url=base_url,
+                component=recipe.upstream.component,
+                source_name=recipe.upstream.source_name,
+                package_version=recipe.upstream.package_version,
+                keyring=keyring_path,
+                allowed_hosts=ALLOWED_FREEXIAN_ELTS_HOSTS,
+                sources_filename="Sources.gz",
+            )
+            if require_gpg and not signed_archive_checksums:
+                raise RuntimeError("GPG-verified Freexian ELTS Sources.gz returned empty checksum map")
+
+        staged_files: dict[str, tuple[Path, Path]] = {}
+        try:
+            for sf in recipe.upstream.source_files:
+                dest = _safe_dest_path(out_dir, sf.filename, sf.url, ALLOWED_FREEXIAN_ELTS_HOSTS)
+                tmp_path, actual_sha = _download_file_to_staged(
+                    client, sf.url, dest, sf.filename, ALLOWED_FREEXIAN_ELTS_HOSTS
+                )
+                staged_files[sf.filename] = (tmp_path, dest)
+                if actual_sha != sf.sha256:
+                    raise RuntimeError(
+                        f"Pinned Freexian ELTS source SHA256 mismatch for {sf.filename}: "
+                        f"expected {sf.sha256}, got {actual_sha}"
+                    )
+                results[sf.filename] = actual_sha
+
+            _verify_dsc_and_archive_consistency(
+                staged_files=staged_files,
+                results=results,
+                source_name=recipe.upstream.source_name,
+                package_version=recipe.upstream.package_version,
+                signed_archive_checksums=signed_archive_checksums,
+                distro_label="Freexian-ELTS",
+            )
+
+            for _, (tmp_path, dest) in staged_files.items():
+                os.replace(tmp_path, dest)
+
+            sums_lines = [f"{results[name]}  {name}" for name in sorted(results)]
+            atomic_write_text(out_dir / "SHA256SUMS", "\n".join(sums_lines) + "\n")
+            return results
+        except Exception:
+            for _, (tmp_path, _) in staged_files.items():
+                tmp_path.unlink(missing_ok=True)
+            raise
+
+
 _ALMALINUX_REPO_DIR_NAME: dict[str, str] = {
     "baseos": "BaseOS",
     "appstream": "AppStream",
@@ -659,13 +762,16 @@ def _dearmor_and_verify_gpg_key(
                 f"got {primary_fpr!r}"
             )
         if total_keys == 1:
-            dearmor = subprocess.run(
-                ["gpg", "--batch", "--yes", "--dearmor", "-o", str(keyring_path), tf.name],
-                capture_output=True,
-                text=True,
-            )
-            if dearmor.returncode != 0:
-                raise RuntimeError(f"Failed to dearmor AlmaLinux GPG key: {dearmor.stderr.strip()}")
+            if key_bytes.lstrip().startswith(b"-----BEGIN PGP"):
+                dearmor = subprocess.run(
+                    ["gpg", "--batch", "--yes", "--dearmor", "-o", str(keyring_path), tf.name],
+                    capture_output=True,
+                    text=True,
+                )
+                if dearmor.returncode != 0:
+                    raise RuntimeError(f"Failed to dearmor GPG key: {dearmor.stderr.strip()}")
+            else:
+                keyring_path.write_bytes(key_bytes)
         else:
             # Export ONLY the verified active key so gpgv never trusts historical/expired keys in the bundle
             with tempfile.TemporaryDirectory(prefix="openels-gpghome-") as gh_str:
@@ -847,7 +953,7 @@ def verify_percona_mysql_sources(
 
 def _prepare_almalinux_keyring(
     client: httpx.Client,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe | RuntimePhpRecipe,
     tmp_dir: Path,
 ) -> Path:
     if not has_almalinux_base_image(recipe):
@@ -1044,7 +1150,7 @@ def _build_deterministic_tar(src_files: list[tuple[str, Path]], out_tar: Path) -
 
 def archive_almalinux_copyleft_srpms(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe | RuntimePhpRecipe,
     image_copyleft_srpms: set[str],
     base_copyleft_srpms: set[str],
     out_dir: Path,
