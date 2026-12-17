@@ -14,8 +14,10 @@ from openels.models import (
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
     MysqlBackupRecipe,
+    MysqlClusterRecipe,
     MysqlRecipe,
     NginxRecipe,
+    PerconaClusterUpstreamSpec,
     PerconaMysqlUpstreamSpec,
     PerconaXtrabackupUpstreamSpec,
     PostgresRecipe,
@@ -235,6 +237,60 @@ def merge_custom_spdx(
             )
         if spdx_id not in doc_describes:
             doc_describes.append(spdx_id)
+    elif isinstance(recipe, MysqlClusterRecipe):
+        assert isinstance(recipe.upstream, PerconaClusterUpstreamSpec)
+        assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+        spdx_id = _sanitize_spdx_id(
+            f"SPDXRef-OpenELS-{recipe.image_repo}-{recipe.series.replace('.', '-')}"
+        )
+        purl = _build_purl(
+            f"pkg:generic/{recipe.image_repo}",
+            recipe.upstream.percona_version,
+            {
+                "commit": recipe.upstream.commit,
+                "series": recipe.series,
+                "tag": recipe.upstream.tag,
+            },
+        )
+        custom_pkg = {
+            "name": recipe.image_repo,
+            "SPDXID": spdx_id,
+            "versionInfo": recipe.upstream.percona_version,
+            "supplier": "Organization: Pkgs.Work ELS / OpenELS (https://pkgs.work/els)",
+            "downloadLocation": f"git+{recipe.upstream.repository}.git@{recipe.upstream.commit}",
+            "filesAnalyzed": False,
+            "licenseConcluded": recipe.licensing.primary_license,
+            "licenseDeclared": recipe.licensing.primary_license,
+            "copyrightText": "NOASSERTION",
+            "comment": (
+                f"Source-compiled community build (OpenELS MySQL {recipe.series} Cluster Compat) from "
+                f"public {recipe.upstream.repository} tag {recipe.upstream.tag} @ {recipe.upstream.commit} "
+                f"(MYSQL_VERSION={recipe.upstream.percona_version}, Galera {recipe.upstream.galera_version} "
+                f"sha256={recipe.upstream.galera_archive.sha256[:16]}, built on AlmaLinux {recipe.base_image.el_minor}, "
+                f"OpenSSL {recipe.base_image.openssl_series}.x, reusing EL9 ABI xtrabackup {recipe.pxb_image.percona_version} "
+                f"from {recipe.pxb_image.repository}:{recipe.pxb_image.tag}@{recipe.pxb_image.digest}). "
+                f"Image: {image_ref} ({image_digest})."
+            ),
+            "externalRefs": [
+                {
+                    "referenceCategory": "PACKAGE-MANAGER",
+                    "referenceType": "purl",
+                    "referenceLocator": purl,
+                }
+            ],
+        }
+        if not any(p.get("SPDXID") == spdx_id for p in packages):
+            packages.append(custom_pkg)
+            parent_id = doc_describes[0] if doc_describes else "SPDXRef-DOCUMENT"
+            relationships.append(
+                {
+                    "spdxElementId": parent_id,
+                    "relationshipType": "CONTAINS",
+                    "relatedSpdxElement": spdx_id,
+                }
+            )
+        if spdx_id not in doc_describes:
+            doc_describes.append(spdx_id)
     elif is_almalinux_recipe(recipe):
         assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
         assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
@@ -341,6 +397,19 @@ def generate_openvex(
         doc_tag = recipe.tags.immutable
     elif isinstance(recipe, MysqlBackupRecipe):
         assert isinstance(recipe.upstream, PerconaXtrabackupUpstreamSpec)
+        subcomponent = _build_purl(
+            f"pkg:generic/{recipe.image_repo}",
+            recipe.upstream.percona_version,
+            {
+                "commit": recipe.upstream.commit,
+                "series": recipe.series,
+                "tag": recipe.upstream.tag,
+            },
+        )
+        upstream_ref = f"{recipe.upstream.repository}/tree/{recipe.upstream.tag}"
+        doc_tag = recipe.tags.immutable
+    elif isinstance(recipe, MysqlClusterRecipe):
+        assert isinstance(recipe.upstream, PerconaClusterUpstreamSpec)
         subcomponent = _build_purl(
             f"pkg:generic/{recipe.image_repo}",
             recipe.upstream.percona_version,
@@ -712,7 +781,7 @@ def inspect_image_rpm_packages(local_image_tag: str) -> list[InstalledRpmPackage
 
 def build_rpm_copyleft_source_manifest(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe,
     recipe_rel_path: str,
     image_ref: str,
     image_digest: str,
@@ -858,6 +927,15 @@ def build_rpm_copyleft_source_manifest(
             recipe.upstream.libkmip_archive,
             recipe.upstream.boost_archive,
         ):
+            item = arc.model_dump()
+            if arc.filename in sha_map:
+                item["verified_download_sha256"] = sha_map[arc.filename]
+            primary_archives.append(item)
+        locked_rpms_dump = []
+    elif isinstance(recipe, MysqlClusterRecipe):
+        assert isinstance(recipe.upstream, PerconaClusterUpstreamSpec)
+        primary_archives = []
+        for arc in recipe.upstream.all_archives():
             item = arc.model_dump()
             if arc.filename in sha_map:
                 item["verified_download_sha256"] = sha_map[arc.filename]

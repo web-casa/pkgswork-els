@@ -20,6 +20,7 @@ from openels.models import (
     AlmalinuxSrpmRef,
     DebianSourceFileRef,
     MysqlBackupRecipe,
+    MysqlClusterRecipe,
     MysqlRecipe,
     NginxRecipe,
     PostgresRecipe,
@@ -70,6 +71,7 @@ from openels.watch import (
     BaseWatchReport,
     DebianWatchResult,
     MysqlWatchResult,
+    PerconaClusterWatchResult,
     PerconaXtrabackupWatchResult,
     RuntimePhpWatchResult,
     WatchReport,
@@ -1311,11 +1313,12 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "web-casa/pkgswork-els" in catalog["oidc_identity_regex"]
 
     stacks = catalog["stacks"]
-    assert len(stacks) == 14
+    assert len(stacks) == 15
     expected_slugs = {
         "mysql-5.7",
         "mysql-8.0",
         "mysql-backup-8.0",
+        "mysql-cluster-8.0",
         "nginx-1.24",
         "postgres-12",
         "postgres-13",
@@ -1361,6 +1364,7 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "images/mysql/8.0/SOURCE-OFFER.txt" in legal_md
     assert "images/mysql/5.7/SOURCE-OFFER.txt" in legal_md
     assert "images/mysql-backup/8.0/SOURCE-OFFER.txt" in legal_md
+    assert "images/mysql-cluster/8.0/SOURCE-OFFER.txt" in legal_md
     assert "images/ruby/3.0/SOURCE-OFFER.txt" in legal_md
     assert "images/runtime-php/common/SOURCE-OFFER.txt" in legal_md
     assert "PHASE2_4_MULTI_ELS_PLAN.md" in legal_md
@@ -3013,6 +3017,145 @@ def test_mysql_backup_80_recipe_trademark_sbom_vex_copyleft_and_watch(repo_root:
     mb_b = load_recipe(dst)
     assert isinstance(mb_b, MysqlBackupRecipe)
     assert mb_b.tags.immutable == "8.0.35-36-el9-r2"
+
+
+def test_mysql_cluster_80_recipe_trademark_sbom_vex_copyleft_and_watch(repo_root: Path, tmp_path: Path) -> None:
+    mc_path = repo_root / "recipes" / "mysql-cluster" / "8.0.yaml"
+    mc = load_recipe(mc_path, validate_filename=True)
+    assert isinstance(mc, MysqlClusterRecipe)
+    assert mc.full_image_repo() == "ghcr.io/web-casa/mysql-cluster-compat"
+    assert mc.base_srpm_release_tag() == "srpms-almalinux9-4af44be4e5e2"
+    assert mc.architectures == ["linux/amd64", "linux/arm64"]
+    assert mc.upstream.tag == "Percona-XtraDB-Cluster-8.0.46-37.1"
+    assert mc.upstream.percona_version == "8.0.46-38"
+    assert mc.upstream.galera_version == "4.27"
+    assert len(mc.upstream.all_archives()) == 7
+    validate_repo_references(repo_root, mc)
+
+    # Gate G5 trademark guard: forbid percona/xtradb/galera/codership in image_repo or org
+    raw = yaml.safe_load(mc_path.read_text(encoding="utf-8"))
+    for bad_repo in ("percona-xtradb-cluster", "xtradb-compat", "galera-mysql", "codership-cluster"):
+        bad = copy.deepcopy(raw)
+        bad["image_repo"] = bad_repo
+        with pytest.raises(ValidationError, match="Trademark policy violation"):
+            RECIPE_ADAPTER.validate_python(bad)
+
+    # Custom SPDX component injection
+    digest = "sha256:" + "c" * 64
+    ref = f"{mc.full_image_repo()}:{mc.tags.immutable}"
+    syft_stub = {"SPDXID": "SPDXRef-DOCUMENT", "documentDescribes": ["SPDXRef-Root"], "packages": [], "relationships": []}
+    merged = merge_custom_spdx(syft_stub, mc, ref, digest)
+    spdx_ids = [p["SPDXID"] for p in merged["packages"]]
+    assert "SPDXRef-OpenELS-mysql-cluster-compat-8-0" in spdx_ids
+    pkg = merged["packages"][0]
+    assert pkg["versionInfo"] == "8.0.46-38"
+    assert pkg["licenseDeclared"] == "GPL-2.0-only"
+
+    # Honest empty OpenVEX (zero fabricated CVEs for baseline public 8.0.46-37.1 tag)
+    vex = generate_openvex(recipe=mc, image_ref=ref, image_digest=digest, vuln_ids=[])
+    assert vex["statements"] == []
+
+    # RPM Copyleft manifest includes all 7 primary archives + 100% EL9 SRPMs
+    rpm_rows = parse_rpm_inspection_tsv(
+        "glibc\t0:2.34-290.el9_9.3\tx86_64\tglibc-2.34-290.el9_9.3.src.rpm\tLGPL-2.1-or-later\n"
+        "socat\t0:1.7.4.1-6.el9\tx86_64\tsocat-1.7.4.1-6.el9.src.rpm\tGPLv2\n"
+    )
+    srpm_idx = {
+        "base_image_digest": mc.base_image.digest,
+        "base_release_tag": mc.base_srpm_release_tag(),
+        "base_bundle_name": f"{mc.base_srpm_release_tag()}-copyleft-srpms.tar",
+        "base_bundle_sha256": "1" * 64,
+        "base_bundle_reused": True,
+        "app_release_tag": f"mysql-cluster-{mc.tags.immutable}",
+        "incremental_bundle_name": f"mysql-cluster-{mc.tags.immutable}-incremental-copyleft-srpms.tar",
+        "incremental_bundle_sha256": "3" * 64,
+        "srpms": [
+            {
+                "filename": "glibc-2.34-290.el9_9.3.src.rpm",
+                "sha256": "2" * 64,
+                "size_bytes": 1000,
+                "repo_id": "baseos",
+                "layer": "base",
+                "downloaded_and_bundled": True,
+                "archive_release_tag": mc.base_srpm_release_tag(),
+                "archive_asset_name": f"{mc.base_srpm_release_tag()}-copyleft-srpms.tar",
+                "upstream_url": "https://vault.almalinux.org/9.9/BaseOS/Source/Packages/glibc-2.34-290.el9_9.3.src.rpm",
+            },
+            {
+                "filename": "socat-1.7.4.1-6.el9.src.rpm",
+                "sha256": "4" * 64,
+                "size_bytes": 2000,
+                "repo_id": "appstream",
+                "layer": "incremental",
+                "downloaded_and_bundled": True,
+                "archive_release_tag": f"mysql-cluster-{mc.tags.immutable}",
+                "archive_asset_name": f"mysql-cluster-{mc.tags.immutable}-incremental-copyleft-srpms.tar",
+                "upstream_url": "https://vault.almalinux.org/9.9/AppStream/Source/Packages/socat-1.7.4.1-6.el9.src.rpm",
+            },
+        ],
+    }
+    manifest = build_rpm_copyleft_source_manifest(
+        recipe=mc,
+        recipe_rel_path="recipes/mysql-cluster/8.0.yaml",
+        image_ref=ref,
+        image_digest=digest,
+        packages=rpm_rows,
+        srpm_archive_index=srpm_idx,
+        primary_source_sha256s={arc.filename: arc.sha256 for arc in mc.upstream.all_archives()},
+        require_complete_archive=True,
+    )
+    assert len(manifest["primary_source_archives"]) == 7
+    assert manifest["copyleft_srpms_archived_count"] == 2
+    assert manifest["copyleft_srpms_missing_archive_count"] == 0
+
+    # apply_watch_report fails closed on new Percona XtraDB Cluster tag (manual SHA-256 pinning required)
+    work = tmp_path / "repo_mc80"
+    dst = work / "recipes" / "mysql-cluster" / "8.0.yaml"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(mc_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    wrep = WatchReport(
+        checked_at="2026-12-18T00:00:00Z",
+        mysql_cluster=[
+            PerconaClusterWatchResult(
+                recipe_path="recipes/mysql-cluster/8.0.yaml",
+                series="8.0",
+                current_tag=mc.upstream.tag,
+                latest_tag="Percona-XtraDB-Cluster-8.0.46-39.1",
+                evaluated_tag="Percona-XtraDB-Cluster-8.0.46-39.1",
+                current_commit=mc.upstream.commit,
+                latest_commit="f" * 40,
+                evaluated_commit="f" * 40,
+                tag_date="2026-12-18T00:00:00Z",
+                percona_version="8.0.46-39",
+                pxc_tag_version="8.0.46-39.1",
+                update_available=True,
+            )
+        ],
+    )
+    with pytest.raises(RuntimeError, match="Percona XtraDB Cluster public source update detected"):
+        apply_watch_report(work, wrep)
+
+    # apply_base_report cleanly bumps revision on EL9 base digest rotation
+    base_rep = BaseWatchReport(
+        checked_at="2026-12-19T00:00:00Z",
+        updates=[
+            BaseImageUpdate(
+                recipe_path="recipes/mysql-cluster/8.0.yaml",
+                repository="docker.io/library/almalinux",
+                tag="9-minimal",
+                current_digest=mc.base_image.digest,
+                latest_digest="sha256:" + "8" * 64,
+                current_snapshot=None,
+                proposed_snapshot=None,
+                update_available=True,
+            )
+        ],
+    )
+    assert len(apply_base_report(work, base_rep)) == 1
+    mc_b = load_recipe(dst)
+    assert isinstance(mc_b, MysqlClusterRecipe)
+    assert mc_b.tags.immutable == "8.0.46-37.1-el9-r2"
 
 
 

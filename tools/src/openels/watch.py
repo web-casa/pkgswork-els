@@ -36,6 +36,8 @@ from openels.models import (
     OCI_PLATFORM_TO_RPM_ARCH,
     PATCH_LEVEL_RE,
     PERCONA_PXB_TAG_RE,
+    PERCONA_PXC_TAG_RE,
+    PERCONA_PXC_TAG_VER_RE,
     PERCONA_TAG_RE,
     PERCONA_VER_RE,
     RECIPE_ADAPTER,
@@ -51,8 +53,10 @@ from openels.models import (
     AlmalinuxSrpmRef,
     DebianSourceFileRef,
     MysqlBackupRecipe,
+    MysqlClusterRecipe,
     MysqlRecipe,
     NginxRecipe,
+    PerconaClusterUpstreamSpec,
     PerconaMysqlUpstreamSpec,
     PerconaXtrabackupUpstreamSpec,
     PostgresRecipe,
@@ -626,6 +630,91 @@ class PerconaXtrabackupWatchResult(BaseModel):
         return ids
 
 
+class PerconaClusterWatchResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipe_path: str
+    series: str
+    current_tag: str
+    latest_tag: str
+    evaluated_tag: str
+    current_commit: str
+    latest_commit: str
+    evaluated_commit: str
+    tag_date: str
+    percona_version: str
+    pxc_tag_version: str
+    update_available: bool
+    upstream_commercial_status: Literal["ok", "unavailable"] = "unavailable"
+    latest_commercial_version: str | None = None
+    latest_commercial_date: str | None = None
+    commercial_releases_ahead: int | None = None
+    source_lag_days: int | None = None
+    explicit_cve_ids: list[str] = Field(default_factory=list)
+    verified_fixed_cves: list[str] = Field(default_factory=list)
+    advisory_details: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("recipe_path")
+    @classmethod
+    def check_recipe_path(cls, v: str) -> str:
+        return _validate_recipe_rel_path(v)
+
+    @field_validator("series")
+    @classmethod
+    def check_series(cls, v: str) -> str:
+        if not SERIES_RE.match(v):
+            raise ValueError(f"Invalid series: {v!r}")
+        return v
+
+    @field_validator("current_tag", "latest_tag", "evaluated_tag")
+    @classmethod
+    def check_tag(cls, v: str) -> str:
+        if not PERCONA_PXC_TAG_RE.match(v):
+            raise ValueError(f"Invalid Percona XtraDB Cluster tag: {v!r}")
+        return v
+
+    @field_validator("current_commit", "latest_commit", "evaluated_commit")
+    @classmethod
+    def check_commit(cls, v: str) -> str:
+        if not COMMIT_RE.match(v):
+            raise ValueError(f"Invalid commit SHA: {v!r}")
+        return v
+
+    @field_validator("tag_date")
+    @classmethod
+    def check_tag_date(cls, v: str) -> str:
+        return _validate_iso_ts(v, "tag_date")
+
+    @field_validator("percona_version")
+    @classmethod
+    def check_percona_ver(cls, v: str) -> str:
+        if not PERCONA_VER_RE.match(v):
+            raise ValueError(f"Invalid Percona XtraDB Cluster version: {v!r}")
+        return v
+
+    @field_validator("pxc_tag_version")
+    @classmethod
+    def check_pxc_tag_ver(cls, v: str) -> str:
+        if not PERCONA_PXC_TAG_VER_RE.match(v):
+            raise ValueError(f"Invalid Percona XtraDB Cluster tag version: {v!r}")
+        return v
+
+    @field_validator("latest_commercial_date")
+    @classmethod
+    def check_comm_date(cls, v: str | None) -> str | None:
+        if v is not None and not ISO_DATE_RE.match(v):
+            raise ValueError(f"Invalid latest_commercial_date: {v!r}")
+        return v
+
+    @field_validator("explicit_cve_ids", "verified_fixed_cves")
+    @classmethod
+    def check_cves(cls, ids: list[str]) -> list[str]:
+        for cid in ids:
+            if not CVE_ID_RE.match(cid):
+                raise ValueError(f"Invalid CVE identifier: {cid!r}")
+        return ids
+
+
 class WatchReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -633,6 +722,7 @@ class WatchReport(BaseModel):
     checked_at: str
     mysql: list[Union[MysqlWatchResult, PerconaMysqlWatchResult]] = Field(default_factory=list)
     mysql_backup: list[PerconaXtrabackupWatchResult] = Field(default_factory=list)
+    mysql_cluster: list[PerconaClusterWatchResult] = Field(default_factory=list)
     runtime_php: list[RuntimePhpWatchResult] = Field(default_factory=list)
     nginx: list[MysqlWatchResult] = Field(default_factory=list)
     redis: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = Field(default_factory=list)
@@ -645,6 +735,7 @@ class WatchReport(BaseModel):
         return (
             any(m.update_available for m in self.mysql)
             or any(mb.update_available for mb in self.mysql_backup)
+            or any(mc.update_available for mc in self.mysql_cluster)
             or any(n.update_available for n in self.nginx)
             or any(r.update_available for r in self.redis)
             or any(pg.update_available for pg in self.postgres)
@@ -1848,7 +1939,7 @@ def _parse_percona_release_date(html_text: str) -> str | None:
 
 def _probe_percona_commercial_lag(
     public_client: httpx.Client,
-    up: Union[PerconaMysqlUpstreamSpec, PerconaXtrabackupUpstreamSpec],
+    up: Union[PerconaMysqlUpstreamSpec, PerconaXtrabackupUpstreamSpec, PerconaClusterUpstreamSpec],
     evaluated_rel_num: int,
     evaluated_tag_date: str,
     *,
@@ -2150,10 +2241,149 @@ def watch_percona_xtrabackup_recipe(
     )
 
 
+def _pxc_tag_version_tuple(tag_ver: str) -> tuple[int, int, int, int, int]:
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)-(\d+)\.(\d+)$", tag_ver)
+    if not m:
+        raise ValueError(f"Invalid PXC tag version: {tag_ver!r}")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5)))
+
+
+def watch_percona_cluster_recipe(
+    github_client: httpx.Client,
+    public_client: httpx.Client,
+    recipe_rel_path: str,
+    recipe: MysqlClusterRecipe,
+    *,
+    pinned_only: bool = False,
+) -> PerconaClusterWatchResult:
+    """Watch public GitHub tags in percona/percona-xtradb-cluster and probe docs.percona.com Post-EOL lag."""
+    up = recipe.upstream
+    repo_slug = up.repository.removeprefix("https://github.com/").rstrip("/")
+    current_tuple = _pxc_tag_version_tuple(up.pxc_tag_version)
+    current_rel_num = int(up.percona_version.rsplit("-", 1)[1])
+
+    if pinned_only:
+        latest_tag = up.tag
+        latest_commit = up.commit
+        latest_tag_date = up.tag_date
+        latest_pxc_tag_ver = up.pxc_tag_version
+        latest_percona_ver = up.percona_version
+        evaluated_tag = up.tag
+        evaluated_commit = up.commit
+        evaluated_rel_num = current_rel_num
+        update_available = False
+    else:
+        prefix = f"Percona-XtraDB-Cluster-{recipe.series}."
+        refs_resp = _get_with_retry(
+            github_client,
+            f"https://api.github.com/repos/{repo_slug}/git/matching-refs/tags/{prefix}",
+            allowed_hosts=ALLOWED_GITHUB_API_HOSTS,
+        )
+        candidates: list[tuple[tuple[int, int, int, int, int], str, str, str, str]] = []
+        for item in refs_resp.json():
+            ref = str(item.get("ref", ""))
+            tag_name = ref.removeprefix("refs/tags/")
+            if not PERCONA_PXC_TAG_RE.match(tag_name):
+                continue
+            tag_ver = tag_name.removeprefix("Percona-XtraDB-Cluster-")
+            if not tag_ver.startswith(f"{recipe.series}."):
+                continue
+            obj = item.get("object") or {}
+            obj_type = str(obj.get("type", ""))
+            obj_sha = str(obj.get("sha", ""))
+            if not COMMIT_RE.match(obj_sha):
+                continue
+            candidates.append((_pxc_tag_version_tuple(tag_ver), tag_name, tag_ver, obj_type, obj_sha))
+        if not candidates:
+            raise RuntimeError(
+                f"No matching public Percona XtraDB Cluster tags found for prefix {prefix!r} in {repo_slug}"
+            )
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        latest_tuple, latest_tag, latest_pxc_tag_ver, obj_type, obj_sha = candidates[0]
+
+        if obj_type == "tag":
+            tag_resp = _get_with_retry(
+                github_client,
+                f"https://api.github.com/repos/{repo_slug}/git/tags/{obj_sha}",
+                allowed_hosts=ALLOWED_GITHUB_API_HOSTS,
+            )
+            tag_data = tag_resp.json()
+            latest_commit = str((tag_data.get("object") or {}).get("sha", ""))
+            latest_tag_date = str((tag_data.get("tagger") or {}).get("date", "")) or up.tag_date
+        else:
+            latest_commit = obj_sha
+            c_resp = _get_with_retry(
+                github_client,
+                f"https://api.github.com/repos/{repo_slug}/commits/{latest_commit}",
+                allowed_hosts=ALLOWED_GITHUB_API_HOSTS,
+            )
+            latest_tag_date = (
+                str(((c_resp.json().get("commit") or {}).get("committer") or {}).get("date", ""))
+                or up.tag_date
+            )
+
+        if not COMMIT_RE.match(latest_commit):
+            raise ValueError(
+                f"Unable to dereference Percona XtraDB Cluster tag {latest_tag!r} to 40-char commit SHA: {latest_commit!r}"
+            )
+        evaluated_tag = latest_tag
+        evaluated_commit = latest_commit
+        update_available = latest_tuple > current_tuple
+        if latest_tag == up.tag:
+            latest_percona_ver = up.percona_version
+            evaluated_rel_num = current_rel_num
+        else:
+            latest_percona_ver = f"{latest_tuple[0]}.{latest_tuple[1]}.{latest_tuple[2]}-{latest_tuple[3]}"
+            evaluated_rel_num = latest_tuple[3]
+
+    comm_status, comm_ver, comm_date, comm_ahead, lag_days = _probe_percona_commercial_lag(
+        public_client, up, evaluated_rel_num, latest_tag_date, series=recipe.series
+    )
+
+    advisory_details: dict[str, str] = {}
+    for cve in up.explicit_cve_ids:
+        advisory_details[cve] = (
+            f"source=percona_xtradb_cluster_recipe tag={evaluated_tag} commit={evaluated_commit[:12]} "
+            "(unmapped release note; left under_investigation)"
+        )
+
+    return PerconaClusterWatchResult(
+        recipe_path=recipe_rel_path,
+        series=recipe.series,
+        current_tag=up.tag,
+        latest_tag=latest_tag,
+        evaluated_tag=evaluated_tag,
+        current_commit=up.commit,
+        latest_commit=latest_commit,
+        evaluated_commit=evaluated_commit,
+        tag_date=latest_tag_date,
+        percona_version=latest_percona_ver,
+        pxc_tag_version=latest_pxc_tag_ver,
+        update_available=update_available,
+        upstream_commercial_status=comm_status,
+        latest_commercial_version=comm_ver,
+        latest_commercial_date=comm_date,
+        commercial_releases_ahead=comm_ahead,
+        source_lag_days=lag_days,
+        explicit_cve_ids=list(up.explicit_cve_ids),
+        verified_fixed_cves=[],
+        advisory_details=advisory_details,
+    )
+
+
 def run_watch(
     repo_root: Path,
     target: Literal[
-        "all", "mysql", "mysql-backup", "runtime-php", "nginx", "redis", "postgres", "python", "ruby"
+        "all",
+        "mysql",
+        "mysql-backup",
+        "mysql-cluster",
+        "runtime-php",
+        "nginx",
+        "redis",
+        "postgres",
+        "python",
+        "ruby",
     ] = "all",
     cross_check_limit: int = 25,
     *,
@@ -2162,6 +2392,7 @@ def run_watch(
     repo_root = repo_root.resolve()
     mysql_results: list[Union[MysqlWatchResult, PerconaMysqlWatchResult]] = []
     mysql_backup_results: list[PerconaXtrabackupWatchResult] = []
+    mysql_cluster_results: list[PerconaClusterWatchResult] = []
     php_results: list[RuntimePhpWatchResult] = []
     nginx_results: list[MysqlWatchResult] = []
     redis_results: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = []
@@ -2204,6 +2435,16 @@ def run_watch(
             elif isinstance(recipe, MysqlBackupRecipe) and target in ("all", "mysql-backup"):
                 mysql_backup_results.append(
                     watch_percona_xtrabackup_recipe(
+                        github_client,
+                        public_client,
+                        rel,
+                        recipe,
+                        pinned_only=pinned_only,
+                    )
+                )
+            elif isinstance(recipe, MysqlClusterRecipe) and target in ("all", "mysql-cluster"):
+                mysql_cluster_results.append(
+                    watch_percona_cluster_recipe(
                         github_client,
                         public_client,
                         rel,
@@ -2285,6 +2526,7 @@ def run_watch(
         checked_at=datetime.now(timezone.utc).isoformat(),
         mysql=mysql_results,
         mysql_backup=mysql_backup_results,
+        mysql_cluster=mysql_cluster_results,
         runtime_php=php_results,
         nginx=nginx_results,
         redis=redis_results,
@@ -2333,6 +2575,7 @@ def apply_watch_report(
     for item in (
         *report.mysql,
         *report.mysql_backup,
+        *report.mysql_cluster,
         *report.runtime_php,
         *report.nginx,
         *report.redis,
@@ -2371,6 +2614,17 @@ def apply_watch_report(
             f"{mb.current_tag} ({mb.current_commit[:12]}) -> {mb.latest_tag} ({mb.latest_commit[:12]}). "
             "Percona XtraBackup source-compiled updates require downloading and pinning the new commit "
             "tarball (+ libkmip/Boost) SHA-256 and verifying compatibility before updating the recipe."
+        )
+
+    for mc in report.mysql_cluster:
+        if not mc.update_available:
+            continue
+        raise RuntimeError(
+            f"Percona XtraDB Cluster public source update detected for {mc.recipe_path}: "
+            f"{mc.current_tag} ({mc.current_commit[:12]}) -> {mc.latest_tag} ({mc.latest_commit[:12]}). "
+            "Percona XtraDB Cluster source-compiled updates require downloading and pinning the new commit "
+            "tarball plus all submodule (Galera/wsrep-lib/wsrep-API/coredumper/libkmip/Boost) SHA-256 digests "
+            "and running 3-node SST verification before updating the recipe."
         )
 
     for m in report.mysql:
@@ -2810,6 +3064,12 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
         elif isinstance(current_recipe, MysqlBackupRecipe):
             raw["tags"]["immutable"] = format_percona_immutable_tag(
                 current_recipe.upstream.percona_version,
+                current_recipe.base_image.el_major,
+                new_rev,
+            )
+        elif isinstance(current_recipe, MysqlClusterRecipe):
+            raw["tags"]["immutable"] = format_percona_immutable_tag(
+                current_recipe.upstream.pxc_tag_version,
                 current_recipe.base_image.el_major,
                 new_rev,
             )

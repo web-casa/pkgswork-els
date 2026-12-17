@@ -10,6 +10,7 @@ from openels.models import (
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
     MysqlBackupRecipe,
+    MysqlClusterRecipe,
     MysqlRecipe,
     NginxRecipe,
     PerconaMysqlUpstreamSpec,
@@ -81,6 +82,10 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
     mysql_backup_tmpl_dir = repo_root / "images" / "mysql-backup" / "templates"
     mysql_backup_env = (
         _make_jinja_env(mysql_backup_tmpl_dir) if mysql_backup_tmpl_dir.is_dir() else None
+    )
+    mysql_cluster_tmpl_dir = repo_root / "images" / "mysql-cluster" / "templates"
+    mysql_cluster_env = (
+        _make_jinja_env(mysql_cluster_tmpl_dir) if mysql_cluster_tmpl_dir.is_dir() else None
     )
 
     for recipe_path, recipe in load_all_recipes(repo_root):
@@ -873,6 +878,114 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     "floating_tags": recipe.tags.floating,
                     "upstream_provider": recipe.upstream.provider,
                     "detail_api": f"/api/els/v1/mysql-backup/{recipe.series}.json",
+                    "repo_data_path": repo_data_path,
+                }
+            )
+
+        elif isinstance(recipe, MysqlClusterRecipe):
+            if mysql_cluster_env is None:
+                raise FileNotFoundError(
+                    f"Missing MySQL Cluster Dockerfile template directory: {mysql_cluster_tmpl_dir}"
+                )
+            tmpl = mysql_cluster_env.get_template("Dockerfile.j2")
+            dockerfile_content = tmpl.render(recipe=recipe)
+            dockerfile_path = _assert_inside_repo(
+                repo_root, repo_root / "images" / "mysql-cluster" / recipe.series / "Dockerfile"
+            )
+            artifacts.append(RenderedArtifact(path=dockerfile_path, content=dockerfile_content))
+
+            slug = f"mysql-cluster-{recipe.series}"
+            repo_data_path = f"api/v1/mysql-cluster/{recipe.series}.json"
+            api_payload = {
+                "schema_version": 1,
+                "slug": slug,
+                "product_type": recipe.product_type,
+                "series": recipe.series,
+                "recipe": rel_recipe,
+                "repository": recipe.full_image_repo(),
+                "architectures": recipe.architectures,
+                "tags": {
+                    "immutable": recipe.tags.immutable,
+                    "floating": recipe.tags.floating,
+                },
+                "builder_image": recipe.builder_image.model_dump(),
+                "pxb_image": recipe.pxb_image.model_dump(),
+                "base_image": recipe.base_image.model_dump(),
+                "upstream": {
+                    "provider": recipe.upstream.provider,
+                    "maintenance_tier": recipe.upstream.maintenance_tier,
+                    "maintenance_note": recipe.upstream.maintenance_note,
+                    "repository": recipe.upstream.repository,
+                    "release_notes_index_url": recipe.upstream.release_notes_index_url,
+                    "tag": recipe.upstream.tag,
+                    "commit": recipe.upstream.commit,
+                    "tag_date": recipe.upstream.tag_date,
+                    "percona_version": recipe.upstream.percona_version,
+                    "pxc_tag_version": recipe.upstream.pxc_tag_version,
+                    "upstream_base_version": recipe.upstream.upstream_base_version,
+                    "eol_baseline_version": recipe.upstream.eol_baseline_version,
+                    "galera_version": recipe.upstream.galera_version,
+                    "source_archive": recipe.upstream.source_archive.model_dump(),
+                    "galera_archive": recipe.upstream.galera_archive.model_dump(),
+                    "wsrep_lib_archive": recipe.upstream.wsrep_lib_archive.model_dump(),
+                    "wsrep_api_archive": recipe.upstream.wsrep_api_archive.model_dump(),
+                    "coredumper_archive": recipe.upstream.coredumper_archive.model_dump(),
+                    "libkmip_archive": recipe.upstream.libkmip_archive.model_dump(),
+                    "boost_archive": recipe.upstream.boost_archive.model_dump(),
+                    "post_eol_release_count": recipe.upstream.post_eol_release_count,
+                    "explicit_cve_ids": recipe.upstream.explicit_cve_ids,
+                    "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                },
+                "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                "known_limitations": [
+                    (
+                        f"Quarterly public-source lag: Percona publishes Post-EOL Percona XtraDB Cluster {recipe.series} "
+                        "commercial binaries privately first and releases corresponding public source code quarterly on GitHub. "
+                        f"Currently pinned to verified public tag `{recipe.upstream.tag}` (`MYSQL_VERSION={recipe.upstream.percona_version}`); "
+                        "commercial Post-EOL releases (8.0.46-39+) may lead public GitHub tags by up to ~1 quarter and are tracked "
+                        "continuously by `openels watch --target mysql-cluster`."
+                    ),
+                    (
+                        f"Bundles Percona XtraDB Cluster `{recipe.upstream.percona_version}` + Galera `{recipe.upstream.galera_version}` "
+                        f"(`libgalera_smm.so` + `garbd`) and reuses verified EL9 ABI `xtrabackup` `{recipe.pxb_image.percona_version}` "
+                        f"from `{recipe.pxb_image.repository}:{recipe.pxb_image.tag}` for `xtrabackup-v2` SST. "
+                        "Verified end-to-end in CI on both `amd64` and `arm64` via a 3-node TLS-encrypted Galera cluster "
+                        "(`pxc_encrypt_cluster_traffic=ON`), XtraBackup-v2 TLS SST join, multi-master write sync (`CHECKSUM TABLE` parity), "
+                        "and `SIGKILL` crash + `--wsrep-recover` IST auto-recovery."
+                    ),
+                    (
+                        "Ships fixed UID/GID 999:999 (matching OpenELS `mysql-compat` and `mysql-backup-compat`) with "
+                        "group-writable directories for OpenShift arbitrary-UID compatibility; legacy PXB 2.4 rolling-upgrade "
+                        "check (5.7 -> 8.0 SST) is bypassed for pure 8.0 clusters, and silent <= 5.7 datadir upgrades or "
+                        "blind recursive chown on foreign-owned volumes are refused by default."
+                    ),
+                    (
+                        f"Linked against AlmaLinux {recipe.base_image.el_minor} system OpenSSL "
+                        f"{recipe.base_image.openssl_series}.x (`libssl.so.3` / `libcrypto.so.3`) for client TLS, "
+                        "Galera replication, and SST streams (hybrid post-quantum TLS 1.3 `X25519MLKEM768` mitigates "
+                        "HNDL when peers negotiate it; does not constitute NSA CNSA 2.0 compliance)."
+                    ),
+                ],
+                "licensing": recipe.licensing.model_dump(),
+                "disclaimer": (
+                    f"Independent community container image compiled from publicly available Percona XtraDB Cluster "
+                    f"{recipe.upstream.percona_version} (tag {recipe.upstream.tag}) and Galera {recipe.upstream.galera_version} "
+                    "GPL-2.0 source code; not affiliated with or endorsed by Percona LLC, Codership Oy, Oracle Corporation, "
+                    "AlmaLinux OS Foundation, or Red Hat, Inc."
+                ),
+            }
+            api_path = _assert_inside_repo(repo_root, repo_root / repo_data_path)
+            artifacts.append(RenderedArtifact(path=api_path, content=_json_dumps(api_payload)))
+            catalog_entries.append(
+                {
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "repository": recipe.full_image_repo(),
+                    "immutable_tags": [recipe.tags.immutable],
+                    "floating_tags": recipe.tags.floating,
+                    "upstream_provider": recipe.upstream.provider,
+                    "detail_api": f"/api/els/v1/mysql-cluster/{recipe.series}.json",
                     "repo_data_path": repo_data_path,
                 }
             )

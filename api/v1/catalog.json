@@ -57,6 +57,22 @@
       "repo_data_path": "api/v1/mysql-backup/8.0.json"
     },
     {
+      "slug": "mysql-cluster-8.0",
+      "product_type": "mysql-cluster",
+      "series": "8.0",
+      "repository": "ghcr.io/web-casa/mysql-cluster-compat",
+      "immutable_tags": [
+        "8.0.46-37.1-el9-r1"
+      ],
+      "floating_tags": [
+        "8.0",
+        "8.0.46"
+      ],
+      "upstream_provider": "Percona XtraDB Cluster 8.0 Post-EOL Public Source (Quarterly GitHub Tag on AlmaLinux 9)",
+      "detail_api": "/api/els/v1/mysql-cluster/8.0.json",
+      "repo_data_path": "api/v1/mysql-cluster/8.0.json"
+    },
+    {
       "slug": "nginx-1.24",
       "product_type": "nginx",
       "series": "1.24",

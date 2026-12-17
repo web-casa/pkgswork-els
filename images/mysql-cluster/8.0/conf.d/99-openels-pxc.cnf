@@ -1,0 +1,23 @@
+[mysqld]
+user = mysql
+datadir = /var/lib/mysql
+socket = /var/run/mysqld/mysqld.sock
+pid-file = /var/run/mysqld/mysqld.pid
+bind-address = 0.0.0.0
+host_cache_size = 0
+skip-name-resolve
+
+default_storage_engine = InnoDB
+innodb_autoinc_lock_mode = 2
+innodb_file_per_table = 1
+innodb_flush_log_at_trx_commit = 2
+
+wsrep_on = ON
+wsrep_provider = /usr/lib64/mysql/libgalera_smm.so
+wsrep_sst_method = xtrabackup-v2
+wsrep_applier_threads = 2
+
+tls_version = TLSv1.2,TLSv1.3
+
+[client]
+socket = /var/run/mysqld/mysqld.sock

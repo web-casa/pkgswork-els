@@ -286,3 +286,17 @@ def mysql_backup80_image() -> str:
         timeout=3600,
     )
     return tag
+
+
+@pytest.fixture(scope="session")
+def mysql_cluster80_image() -> str:
+    override = os.environ.get("OPENELS_MYSQL_CLUSTER80_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/mysql-cluster-compat:8.0"
+    run_cmd(
+        ["docker", "build", "-f", "mysql-cluster/8.0/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=7200,
+    )
+    return tag

@@ -15,6 +15,7 @@ on:
           - mysql-5.7
           - mysql-8.0
           - mysql-backup-8.0
+          - mysql-cluster-8.0
           - nginx-1.24
           - redis-6.2
           - redis-7.0
@@ -72,7 +73,7 @@ jobs:
         run: |
           set -eu
           shellcheck -S info images/common/openels-guard.sh
-          find images/mysql images/nginx images/redis images/postgres -type f \
+          find images/mysql images/mysql-cluster images/nginx images/redis images/postgres -type f \
             \( -name 'docker-entrypoint.sh' -o -name 'openels-stamp-pgdata' -o -path '*/entrypoint.d/*.sh' \) -print0 \
             | xargs -0 -r shellcheck -S info
           shellcheck -S warning -e SC1090,SC2038 \
@@ -100,12 +101,13 @@ jobs:
           uv run --project tools python - <<'PY'
           import json, os, subprocess
           from pathlib import Path
-          from openels.models import MysqlBackupRecipe, MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, load_all_recipes
+          from openels.models import MysqlBackupRecipe, MysqlClusterRecipe, MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, load_all_recipes
 
           recipes = [r for _, r in load_all_recipes(Path("."))]
           php_series = sorted(r.series for r in recipes if isinstance(r, RuntimePhpRecipe))
           mysql_series = sorted(r.series for r in recipes if isinstance(r, MysqlRecipe))
           mysql_backup_series = sorted(r.series for r in recipes if isinstance(r, MysqlBackupRecipe))
+          mysql_cluster_series = sorted(r.series for r in recipes if isinstance(r, MysqlClusterRecipe))
           nginx_series = sorted(r.series for r in recipes if isinstance(r, NginxRecipe))
           redis_series = sorted(r.series for r in recipes if isinstance(r, RedisRecipe))
           postgres_series = sorted(r.series for r in recipes if isinstance(r, PostgresRecipe))
@@ -115,6 +117,7 @@ jobs:
           event = os.environ["EVENT_NAME"]
           selected_mysql: set[str] = set()
           selected_mysql_backup: set[str] = set()
+          selected_mysql_cluster: set[str] = set()
           selected_php: set[str] = set()
           selected_nginx: set[str] = set()
           selected_redis: set[str] = set()
@@ -127,6 +130,7 @@ jobs:
               if st == "all":
                   selected_mysql.update(mysql_series)
                   selected_mysql_backup.update(mysql_backup_series)
+                  selected_mysql_cluster.update(mysql_cluster_series)
                   selected_php.update(php_series)
                   selected_nginx.update(nginx_series)
                   selected_redis.update(redis_series)
@@ -135,6 +139,8 @@ jobs:
                   selected_ruby.update(ruby_series)
               elif st.startswith("mysql-backup-"):
                   selected_mysql_backup.add(st.removeprefix("mysql-backup-"))
+              elif st.startswith("mysql-cluster-"):
+                  selected_mysql_cluster.add(st.removeprefix("mysql-cluster-"))
               elif st.startswith("mysql-"):
                   selected_mysql.add(st.removeprefix("mysql-"))
               elif st.startswith("nginx-"):
@@ -155,6 +161,7 @@ jobs:
                   raise SystemExit(f"ERROR: Unknown stack input {st!r}")
               valid_mysql = selected_mysql & set(mysql_series)
               valid_mysql_backup = selected_mysql_backup & set(mysql_backup_series)
+              valid_mysql_cluster = selected_mysql_cluster & set(mysql_cluster_series)
               valid_nginx = selected_nginx & set(nginx_series)
               valid_redis = selected_redis & set(redis_series)
               valid_postgres = selected_postgres & set(postgres_series)
@@ -162,11 +169,12 @@ jobs:
               valid_ruby = selected_ruby & set(ruby_series)
               valid_php = selected_php & set(php_series)
               if (valid_mysql != selected_mysql or valid_mysql_backup != selected_mysql_backup
+                  or valid_mysql_cluster != selected_mysql_cluster
                   or valid_nginx != selected_nginx
                   or valid_redis != selected_redis or valid_postgres != selected_postgres
                   or valid_python != selected_python or valid_ruby != selected_ruby
                   or valid_php != selected_php
-                  or not (valid_mysql or valid_mysql_backup or valid_nginx or valid_redis or valid_postgres or valid_python or valid_ruby or valid_php)):
+                  or not (valid_mysql or valid_mysql_backup or valid_mysql_cluster or valid_nginx or valid_redis or valid_postgres or valid_python or valid_ruby or valid_php)):
                   raise SystemExit(f"ERROR: Stack input {st!r} did not match any committed recipe")
           else:
               base_ref = os.environ.get("BASE_REF", "main")
@@ -180,6 +188,7 @@ jobs:
                   if f.startswith(("tools/", "images/common/", "images/.dockerignore", ".github/workflows/pr-verify.yml", ".github/workflows/release.yml", "tests/conftest.py", "pytest.ini")):
                       selected_mysql.update(mysql_series)
                       selected_mysql_backup.update(mysql_backup_series)
+                      selected_mysql_cluster.update(mysql_cluster_series)
                       selected_php.update(php_series)
                       selected_nginx.update(nginx_series)
                       selected_redis.update(redis_series)
@@ -191,6 +200,8 @@ jobs:
                       selected_mysql.update(mysql_series)
                   if f.startswith(("recipes/mysql-backup/", "images/mysql-backup/", "tests/test_mysql_backup80_container.py")):
                       selected_mysql_backup.update(mysql_backup_series)
+                  if f.startswith(("recipes/mysql-cluster/", "images/mysql-cluster/", "tests/test_mysql_cluster80_container.py")):
+                      selected_mysql_cluster.update(mysql_cluster_series)
                   if f.startswith(("recipes/nginx/", "images/nginx/", "tests/test_nginx_container.py")):
                       selected_nginx.update(nginx_series)
                   if f.startswith(("recipes/redis/", "images/redis/", "tests/test_redis_container.py", "tests/test_redis62_container.py")):
@@ -249,6 +260,19 @@ jobs:
                       "stack_type": "mysql-backup",
                       "series": s,
                       "label": f"mysql-backup-{s}",
+                      "arch": arch,
+                      "runner": runner,
+                      "trivy_arch": trivy_arch,
+                      "trivy_sha256": trivy_sha,
+                      "syft_arch": syft_arch,
+                      "syft_sha256": syft_sha,
+                  })
+          for s in sorted(selected_mysql_cluster):
+              for arch, runner, trivy_arch, trivy_sha, syft_arch, syft_sha in arches:
+                  include.append({
+                      "stack_type": "mysql-cluster",
+                      "series": s,
+                      "label": f"mysql-cluster-{s}",
                       "arch": arch,
                       "runner": runner,
                       "trivy_arch": trivy_arch,
@@ -450,6 +474,32 @@ jobs:
           test "$(docker inspect -f '{{.Architecture}}' "${OPENELS_MYSQL80_IMAGE}")" = "${TARGET_ARCH}"
           OPENELS_MYSQL_BACKUP80_IMAGE="openels-pr/mysql-backup-compat:${SERIES}" \
             uv run --project tools pytest -v -m container tests/test_mysql_backup80_container.py
+
+      - name: Reclaim runner disk space for heavy C++ cluster build
+        if: matrix.stack_type == 'mysql-cluster' && matrix.arch == 'amd64'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost || true
+          df -h /
+
+      - name: Build MySQL Cluster ${{ matrix.series }} Compat image (native ${{ matrix.arch }})
+        if: matrix.stack_type == 'mysql-cluster'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: images
+          file: images/mysql-cluster/${{ matrix.series }}/Dockerfile
+          load: true
+          tags: openels-pr/mysql-cluster-compat:${{ matrix.series }}
+          cache-from: type=gha,scope=mysql-cluster-${{ matrix.series }}-${{ matrix.arch }}
+          cache-to: ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && format('type=gha,mode=max,scope=mysql-cluster-{0}-{1}', matrix.series, matrix.arch) || '' }}
+
+      - name: Run MySQL Cluster ${{ matrix.series }} G1-G5 QA suite (3-node TLS Galera + SST + IST)
+        if: matrix.stack_type == 'mysql-cluster'
+        env:
+          SERIES: ${{ matrix.series }}
+        run: |
+          set -eux
+          OPENELS_MYSQL_CLUSTER80_IMAGE="openels-pr/mysql-cluster-compat:${SERIES}" \
+            uv run --project tools pytest -v -m container tests/test_mysql_cluster80_container.py
 
       - name: Build Nginx ${{ matrix.series }} Compat image (native ${{ matrix.arch }})
         if: matrix.stack_type == 'nginx'

@@ -1,0 +1,40 @@
+3-Year Written Offer for Corresponding Source Code (GPL-2.0-only / GPLv2 Section 3(b) / LGPL)
+
+This container image is distributed by Pkgs.Work ELS / OpenELS
+(https://github.com/web-casa/pkgswork-els) and contains free software licensed
+under GPL-2.0-only (Percona XtraDB Cluster 8.0, Galera 4, wsrep-lib, wsrep-API,
+and embedded Percona XtraBackup 8.0 SST binaries), BSD-3-Clause (coredumper),
+Apache-2.0 OR BSD-3-Clause (libkmip), Boost Software License 1.0 (build-time
+Boost 1.77.0 headers and Galera bundled Asio), Apache-2.0 (OpenELS build
+automation and entrypoint), and GPL/LGPL/Copyleft AlmaLinux 9 minimal system
+packages.
+
+For at least three (3) years from the publication date of this image, OpenELS
+will provide to any third party a complete machine-readable copy of the
+corresponding source code, build recipes, Dockerfiles, and patches for all
+GPL/LGPL/Copyleft components distributed in this image, free of charge via
+HTTPS download (or at cost of physically performing source distribution):
+
+  1. Release Archives & Primary Sources (Percona XtraDB Cluster 8.0.46-37.1 +
+     Galera + wsrep-lib + wsrep-API + coredumper + libkmip + Boost 1.77.0 +
+     Incremental EL9 SRPMs):
+     https://github.com/web-casa/pkgswork-els/releases
+
+  2. Embedded SST XtraBackup 8.0.35-36 Corresponding Source Archive:
+     Published immutably under GitHub Release `mysql-backup-8.0.35-36-el9-r1`
+     at https://github.com/web-casa/pkgswork-els/releases/tag/mysql-backup-8.0.35-36-el9-r1
+     (corresponding to ghcr.io/web-casa/mysql-backup-compat:8.0.35-36-el9-r1).
+
+  3. Deduplicated AlmaLinux 9 Base-Layer Copyleft SRPM Archive:
+     Published under the matching `srpms-almalinux9-<digest>` GitHub Release tag
+     referenced in `gpl-source-manifest.json` and `srpm-archive-index.json`.
+
+  4. Full-Image Copyleft Manifest:
+     See `mysql-cluster-8.0.gpl-source-manifest.json` attached to the matching
+     GitHub Release, providing SHA-256 verified links to all 7 primary source
+     archives and 100% of installed AlmaLinux 9 Copyleft SRPMs.
+
+  5. Direct Source Request:
+     Open an issue labeled "gpl-source-request" at
+     https://github.com/web-casa/pkgswork-els/issues referencing this image's
+     @sha256 digest.

@@ -29,8 +29,10 @@ from openels.models import (
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
     MysqlBackupRecipe,
+    MysqlClusterRecipe,
     MysqlRecipe,
     NginxRecipe,
+    PerconaClusterUpstreamSpec,
     PerconaMysqlUpstreamSpec,
     PerconaXtrabackupUpstreamSpec,
     PostgresRecipe,
@@ -769,12 +771,15 @@ def _fetch_verified_rpm_primary_packages(
 
 
 def verify_percona_mysql_sources(
-    recipe: MysqlRecipe | MysqlBackupRecipe,
+    recipe: MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe,
     out_dir: Path | None = None,
     download: bool = False,
 ) -> dict[str, str]:
-    """Verify reachability or download + SHA-256 verify Percona public source, Boost, and libkmip archives."""
-    if isinstance(recipe, MysqlBackupRecipe):
+    """Verify reachability or download + SHA-256 verify Percona public source, submodule, and Boost archives."""
+    if isinstance(recipe, MysqlClusterRecipe):
+        assert isinstance(recipe.upstream, PerconaClusterUpstreamSpec)
+        archives = recipe.upstream.all_archives()
+    elif isinstance(recipe, MysqlBackupRecipe):
         assert isinstance(recipe.upstream, PerconaXtrabackupUpstreamSpec)
         archives = [
             recipe.upstream.source_archive,
@@ -842,7 +847,7 @@ def verify_percona_mysql_sources(
 
 def _prepare_almalinux_keyring(
     client: httpx.Client,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe,
     tmp_dir: Path,
 ) -> Path:
     if not has_almalinux_base_image(recipe):
@@ -1039,7 +1044,7 @@ def _build_deterministic_tar(src_files: list[tuple[str, Path]], out_tar: Path) -
 
 def archive_almalinux_copyleft_srpms(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe | MysqlClusterRecipe,
     image_copyleft_srpms: set[str],
     base_copyleft_srpms: set[str],
     out_dir: Path,

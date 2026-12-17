@@ -1,0 +1,92 @@
+schema_version: 1
+product_type: mysql-cluster
+series: "8.0"
+org: web-casa
+image_repo: mysql-cluster-compat
+revision: 1
+architectures:
+  - linux/amd64
+  - linux/arm64
+variants:
+  - standard
+builder_image:
+  repository: docker.io/library/almalinux
+  tag: "9"
+  digest: sha256:02df05719ef287ebd0df0a1eedb9172a00bd70703aed7b25660e426b8e0d6047
+pxb_image:
+  repository: ghcr.io/web-casa/mysql-backup-compat
+  tag: 8.0.35-36-el9-r1
+  digest: sha256:f85068b2f485d629266fcc7b741a8d4f1808031ffbadae6c02e40bc8dd789fe7
+  percona_version: 8.0.35-36
+base_image:
+  repository: docker.io/library/almalinux
+  tag: 9-minimal
+  digest: sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e
+  el_major: 9
+  el_minor: "9.9"
+  glibc_version: "2.34"
+  openssl_series: "3.5"
+  gpg_key_url: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9
+  gpg_key_fingerprint: BF18AC2876178908D6E71267D36CB86CB86B3716
+upstream:
+  provider: Percona XtraDB Cluster 8.0 Post-EOL Public Source (Quarterly GitHub Tag on AlmaLinux 9)
+  maintenance_tier: community_post_eol_source
+  maintenance_note: >-
+    Source-compiled from verified public Percona-XtraDB-Cluster-8.0.46-37.1 GitHub tag
+    (MYSQL_VERSION=8.0.46-38, Galera 4.27) on Full-Life AlmaLinux 9 minimal through 2032-05
+    with EL9 OpenSSL 3.5.x and verified EL9 ABI xtrabackup 8.0.35-36 for xtrabackup-v2 SST;
+    commercial Post-EOL releases (8.0.46-39+) publish source quarterly and lag is tracked live.
+  repository: https://github.com/percona/percona-xtradb-cluster
+  release_notes_index_url: https://docs.percona.com/percona-xtradb-cluster/8.0/release-notes/release-notes_index.html
+  tag: Percona-XtraDB-Cluster-8.0.46-37.1
+  commit: 947005d5e9f5337b7c89777ae530c18bdf5a7baf
+  tag_date: "2026-07-23T09:11:47Z"
+  percona_version: 8.0.46-38
+  pxc_tag_version: 8.0.46-37.1
+  upstream_base_version: "8.0.46"
+  eol_baseline_version: 8.0.46-38
+  galera_version: "4.27"
+  source_archive:
+    filename: percona-xtradb-cluster-8.0.46-37.1.tar.gz
+    url: https://github.com/percona/percona-xtradb-cluster/archive/947005d5e9f5337b7c89777ae530c18bdf5a7baf.tar.gz
+    sha256: 13f438f446fdd3338f99dd2bc9a84484d67a4cbaf846cedc195c486f22a846ef
+  galera_archive:
+    filename: percona-galera-a6b54d887d58.tar.gz
+    url: https://github.com/percona/galera/archive/a6b54d887d58bae43ae3f46f5696195329405b7e.tar.gz
+    sha256: 322db2c59270d9d0598ddb1fb169b86e0393db0475b43c5b18e1ec066605e1f9
+  wsrep_lib_archive:
+    filename: percona-wsrep-lib-23432d4eacff.tar.gz
+    url: https://github.com/percona/wsrep-lib/archive/23432d4eacffeb90c04b48575986881b12e59220.tar.gz
+    sha256: 04f1d521fb746ab081090e4f06d355ee368c99804b36780344c08e8df936c170
+  wsrep_api_archive:
+    filename: percona-wsrep-API-7fe08ed33341.tar.gz
+    url: https://github.com/percona/wsrep-API/archive/7fe08ed333419c353438ed0d1068b9ea72fa5d50.tar.gz
+    sha256: 0e86f3e2fb44f9555e13ca5740f79599a33123ade282c5333c2b358b5fdf66d2
+  coredumper_archive:
+    filename: coredumper-8f2623b6d34b.tar.gz
+    url: https://github.com/Percona-Lab/coredumper/archive/8f2623b6d34bfc4e691bdf67b4a0d37c77513ac7.tar.gz
+    sha256: 0e23e7c935894659e5ea6e2c3044b4397880990d01dd22ad32b75043e4f986be
+  libkmip_archive:
+    filename: libkmip-d0b1c8d540ae.tar.gz
+    url: https://github.com/Percona-Lab/libkmip/archive/d0b1c8d540ae134f364867f8458b88411ec2c465.tar.gz
+    sha256: c2870b2f5d7a2ee66ac08f09a5496ea63b77ddcdc3bb610d91c4892cc1c7c3a0
+  boost_archive:
+    filename: boost_1_77_0.tar.bz2
+    url: https://archives.boost.io/release/1.77.0/source/boost_1_77_0.tar.bz2
+    sha256: fc9f85fc030e233142908241af7a846e60630aa7388de9a5fafb1f3a26840854
+  post_eol_release_count: 0
+  explicit_cve_ids: []
+  post_eol_cve_count: 0
+licensing:
+  primary_license: GPL-2.0-only
+  galera_license: GPL-2.0-only
+  wsrep_license: GPL-2.0-only
+  coredumper_license: BSD-3-Clause
+  libkmip_license: Apache-2.0 OR BSD-3-Clause
+  boost_license: BSL-1.0
+  written_offer_years: 3
+tags:
+  immutable: 8.0.46-37.1-el9-r1
+  floating:
+    - "8.0"
+    - "8.0.46"

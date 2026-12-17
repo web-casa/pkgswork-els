@@ -1,0 +1,43 @@
+INDEPENDENT COMMUNITY BUILD & TRADEMARK NON-AFFILIATION NOTICE
+
+This container image (ghcr.io/web-casa/mysql-cluster-compat:8.0) is an independent
+community build distributed by Pkgs.Work ELS / OpenELS
+(https://pkgs.work/els | https://github.com/web-casa/pkgswork-els).
+
+1. Upstream Public Source Provenance
+   - Server, Galera 4.27 library (libgalera_smm.so), arbitrator (garbd), and
+     wsrep utilities are compiled solely from publicly released GPL-2.0 source
+     tags in https://github.com/percona/percona-xtradb-cluster (specifically
+     Percona-XtraDB-Cluster-8.0.46-37.1, commit
+     947005d5e9f5337b7c89777ae530c18bdf5a7baf, MYSQL_VERSION=8.0.46-38),
+     together with pinned submodule commits for percona/galera
+     (a6b54d887d58bae43ae3f46f5696195329405b7e, GPL-2.0), percona/wsrep-lib
+     (23432d4eacffeb90c04b48575986881b12e59220, GPL-2.0), percona/wsrep-API
+     (7fe08ed333419c353438ed0d1068b9ea72fa5d50, GPL-2.0), Percona-Lab/coredumper
+     (8f2623b6d34bfc4e691bdf67b4a0d37c77513ac7, BSD-3-Clause), Percona-Lab/libkmip
+     (d0b1c8d540ae134f364867f8458b88411ec2c465, Apache-2.0 OR BSD-3-Clause), and
+     Boost 1.77.0 headers (BSL-1.0) on AlmaLinux 9 minimal.
+   - For xtrabackup-v2 State Snapshot Transfer (SST), this image reuses the
+     verified EL9 ABI xtrabackup / xbstream / xbcrypt binaries built from public
+     Percona XtraBackup 8.0.35-36 GPL-2.0 source in
+     ghcr.io/web-casa/mysql-backup-compat:8.0.35-36-el9-r1.
+   - This project NEVER accesses, mirrors, or redistributes Percona's private
+     commercial Post-EOL binary repositories or subscription packages.
+
+2. Quarterly Public-Source Lag Disclosure
+   - Percona distributes Post-EOL Percona XtraDB Cluster 8.0 commercial binaries
+     privately first and publishes corresponding source code quarterly on GitHub.
+   - Community builds may trail commercial Post-EOL releases (8.0.46-39+) by up
+     to ~1 quarter; OpenELS does not promise commercial SLA parity and tracks
+     commercial-vs-public-tag lag transparently via `openels watch --target mysql-cluster`.
+
+3. Trademark Non-Affiliation
+   - Percona, Percona XtraDB Cluster, and Percona XtraBackup are trademarks or
+     registered trademarks of Percona LLC.
+   - Galera is a trademark of Codership Oy.
+   - MySQL is a registered trademark of Oracle Corporation.
+   - AlmaLinux is a trademark of the AlmaLinux OS Foundation; Red Hat is a
+     registered trademark of Red Hat, Inc.
+   - Pkgs.Work ELS / OpenELS is NOT affiliated with, sponsored by, or endorsed
+     by Percona LLC, Codership Oy, Oracle Corporation, AlmaLinux OS Foundation,
+     or Red Hat.

@@ -74,6 +74,8 @@ ALLOWED_PERCONA_DOCS_HOSTS = frozenset({"docs.percona.com"})
 ALLOWED_PERCONA_ARCHIVE_HOSTS = frozenset({"github.com", "codeload.github.com", "archives.boost.io"})
 PERCONA_TAG_RE = re.compile(r"^Percona-Server-\d+\.\d+\.\d+-\d+$")
 PERCONA_PXB_TAG_RE = re.compile(r"^percona-xtrabackup-\d+\.\d+\.\d+-\d+$")
+PERCONA_PXC_TAG_RE = re.compile(r"^Percona-XtraDB-Cluster-\d+\.\d+\.\d+-\d+\.\d+$")
+PERCONA_PXC_TAG_VER_RE = re.compile(r"^\d+\.\d+\.\d+-\d+\.\d+$")
 PERCONA_VER_RE = re.compile(r"^\d+\.\d+\.\d+-\d+$")
 ALLOWED_BASE_IMAGE_REPOS = frozenset(
     {
@@ -791,6 +793,275 @@ class MysqlBackupRecipe(StrictModel):
                     raise ValueError(
                         f"Trademark policy violation (G5): {field_name} ({val!r}) must not contain "
                         f"third-party trademark {forbidden!r}; use a neutral compat repo name such as 'mysql-backup-compat'"
+                    )
+        if self.builder_image.tag != str(self.base_image.el_major):
+            raise ValueError(
+                f"builder_image.tag ({self.builder_image.tag!r}) must match base_image.el_major "
+                f"({self.base_image.el_major})"
+            )
+        if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+            raise ValueError(
+                f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                f"must belong to series {self.series!r}"
+            )
+        expected_suffix = f"-r{self.revision}"
+        if not self.tags.immutable.endswith(expected_suffix):
+            raise ValueError(
+                f"tags.immutable ({self.tags.immutable!r}) must end with {expected_suffix!r}"
+            )
+        return self
+
+    def full_image_repo(self) -> str:
+        return f"ghcr.io/{self.org}/{self.image_repo}"
+
+    def base_srpm_release_tag(self) -> str:
+        short_digest = self.base_image.digest.removeprefix("sha256:")[:12]
+        return f"srpms-almalinux{self.base_image.el_major}-{short_digest}"
+
+
+class PxbImageRefSpec(StrictModel):
+    """Pinned OpenELS mysql-backup-compat image reused via multi-stage COPY for PXC xtrabackup-v2 SST."""
+
+    repository: str
+    tag: str
+    digest: str
+    percona_version: str
+
+    @field_validator("repository")
+    @classmethod
+    def validate_repo(cls, v: str) -> str:
+        if not v.startswith("ghcr.io/web-casa/mysql-backup-compat"):
+            raise ValueError(
+                f"pxb_image.repository must reference ghcr.io/web-casa/mysql-backup-compat, got: {v!r}"
+            )
+        return v
+
+    @field_validator("tag")
+    @classmethod
+    def validate_tag(cls, v: str) -> str:
+        if not SAFE_TAG_RE.match(v) or v == "latest":
+            raise ValueError(f"pxb_image.tag must be an immutable non-latest tag, got: {v!r}")
+        return v
+
+    @field_validator("digest")
+    @classmethod
+    def validate_digest(cls, v: str) -> str:
+        if not DIGEST_RE.match(v):
+            raise ValueError(f"pxb_image.digest must be a sha256 digest, got: {v!r}")
+        return v
+
+    @field_validator("percona_version")
+    @classmethod
+    def validate_percona_ver(cls, v: str) -> str:
+        if not PERCONA_VER_RE.match(v):
+            raise ValueError(f"pxb_image.percona_version must match X.Y.Z-N, got: {v!r}")
+        return v
+
+
+class PerconaClusterUpstreamSpec(StrictModel):
+    provider: str = Field(..., min_length=3)
+    maintenance_tier: Literal["community_post_eol_source"]
+    maintenance_note: str = Field(..., min_length=3)
+    repository: str
+    release_notes_index_url: str
+    tag: str
+    commit: str
+    tag_date: str
+    percona_version: str
+    pxc_tag_version: str
+    upstream_base_version: str
+    eol_baseline_version: str
+    galera_version: str
+    source_archive: PinnedSourceArchiveRef
+    galera_archive: PinnedSourceArchiveRef
+    wsrep_lib_archive: PinnedSourceArchiveRef
+    wsrep_api_archive: PinnedSourceArchiveRef
+    coredumper_archive: PinnedSourceArchiveRef
+    libkmip_archive: PinnedSourceArchiveRef
+    boost_archive: PinnedSourceArchiveRef
+    post_eol_release_count: int = Field(..., ge=0)
+    explicit_cve_ids: list[str] = Field(default_factory=list)
+    post_eol_cve_count: int = Field(..., ge=0)
+
+    @field_validator("provider", "maintenance_note")
+    @classmethod
+    def validate_free_text(cls, v: str) -> str:
+        return _validate_single_line_text(v, "upstream text field")
+
+    @field_validator("repository")
+    @classmethod
+    def validate_repo_url(cls, v: str) -> str:
+        v = v.rstrip("/")
+        if not GITHUB_REPO_URL_RE.match(v):
+            raise ValueError(f"upstream.repository must be a GitHub repo HTTPS URL, got: {v!r}")
+        return v
+
+    @field_validator("release_notes_index_url")
+    @classmethod
+    def validate_release_notes_url(cls, v: str) -> str:
+        return validate_strict_https_url(v, ALLOWED_PERCONA_DOCS_HOSTS, "release_notes_index_url")
+
+    @field_validator("tag")
+    @classmethod
+    def validate_tag(cls, v: str) -> str:
+        if not PERCONA_PXC_TAG_RE.match(v):
+            raise ValueError(
+                f"upstream.tag must match Percona-XtraDB-Cluster-X.Y.Z-N.M, got: {v!r}"
+            )
+        return v
+
+    @field_validator("commit")
+    @classmethod
+    def validate_commit(cls, v: str) -> str:
+        if not COMMIT_RE.match(v):
+            raise ValueError(f"upstream.commit must be a 40-char git SHA, got: {v!r}")
+        return v
+
+    @field_validator("tag_date")
+    @classmethod
+    def validate_tag_date(cls, v: str) -> str:
+        return _validate_iso_timestamp(v, "tag_date")
+
+    @field_validator("percona_version", "eol_baseline_version")
+    @classmethod
+    def validate_percona_ver(cls, v: str) -> str:
+        if not PERCONA_VER_RE.match(v):
+            raise ValueError(f"Percona XtraDB Cluster release version must match X.Y.Z-N, got: {v!r}")
+        return v
+
+    @field_validator("pxc_tag_version")
+    @classmethod
+    def validate_pxc_tag_ver(cls, v: str) -> str:
+        if not PERCONA_PXC_TAG_VER_RE.match(v):
+            raise ValueError(f"upstream.pxc_tag_version must match X.Y.Z-N.M, got: {v!r}")
+        return v
+
+    @field_validator("upstream_base_version")
+    @classmethod
+    def validate_base_ver(cls, v: str) -> str:
+        if not UPSTREAM_BASE_VER_RE.match(v):
+            raise ValueError(f"Invalid upstream_base_version: {v!r}")
+        return v
+
+    @field_validator("galera_version")
+    @classmethod
+    def validate_galera_ver(cls, v: str) -> str:
+        if not SERIES_RE.match(v):
+            raise ValueError(f"upstream.galera_version must match MAJOR.MINOR (e.g. '4.27'), got: {v!r}")
+        return v
+
+    @field_validator("explicit_cve_ids")
+    @classmethod
+    def validate_explicit_cves(cls, ids: list[str]) -> list[str]:
+        _validate_unique_list(ids, "explicit_cve_ids")
+        for cid in ids:
+            if not CVE_ID_RE.match(cid):
+                raise ValueError(f"Invalid CVE identifier in explicit_cve_ids: {cid!r}")
+        return ids
+
+    @model_validator(mode="after")
+    def validate_pxc_invariants(self) -> PerconaClusterUpstreamSpec:
+        expected_tag = f"Percona-XtraDB-Cluster-{self.pxc_tag_version}"
+        if self.tag != expected_tag:
+            raise ValueError(
+                f"upstream.tag ({self.tag!r}) must match Percona-XtraDB-Cluster-<pxc_tag_version> ({expected_tag!r})"
+            )
+        if not self.percona_version.startswith(f"{self.upstream_base_version}-"):
+            raise ValueError(
+                f"upstream.percona_version ({self.percona_version!r}) must start with "
+                f"{self.upstream_base_version!r} + '-'"
+            )
+        if not self.pxc_tag_version.startswith(f"{self.upstream_base_version}-"):
+            raise ValueError(
+                f"upstream.pxc_tag_version ({self.pxc_tag_version!r}) must start with "
+                f"{self.upstream_base_version!r} + '-'"
+            )
+        if self.commit not in self.source_archive.url:
+            raise ValueError(
+                f"upstream.source_archive.url ({self.source_archive.url!r}) must pin exact commit SHA {self.commit!r}"
+            )
+        if self.post_eol_cve_count != len(self.explicit_cve_ids):
+            raise ValueError(
+                f"upstream.post_eol_cve_count ({self.post_eol_cve_count}) must equal "
+                f"len(explicit_cve_ids) ({len(self.explicit_cve_ids)}) for honest CVE reporting"
+            )
+        return self
+
+    def all_archives(self) -> list[PinnedSourceArchiveRef]:
+        return [
+            self.source_archive,
+            self.galera_archive,
+            self.wsrep_lib_archive,
+            self.wsrep_api_archive,
+            self.coredumper_archive,
+            self.libkmip_archive,
+            self.boost_archive,
+        ]
+
+
+class MysqlClusterLicensingSpec(StrictModel):
+    primary_license: Literal["GPL-2.0-only"]
+    galera_license: Literal["GPL-2.0-only"]
+    wsrep_license: Literal["GPL-2.0-only"]
+    coredumper_license: Literal["BSD-3-Clause"]
+    libkmip_license: Literal["Apache-2.0 OR BSD-3-Clause"]
+    boost_license: Literal["BSL-1.0"]
+    written_offer_years: int = Field(..., ge=3)
+
+
+class MysqlClusterRecipe(StrictModel):
+    schema_version: Literal[1]
+    product_type: Literal["mysql-cluster"]
+    series: str
+    org: str
+    image_repo: str
+    revision: int = Field(..., ge=1)
+    architectures: list[Literal["linux/amd64", "linux/arm64"]] = Field(..., min_length=1)
+    variants: list[Literal["standard"]] = Field(..., min_length=1)
+    builder_image: BuilderImageSpec
+    pxb_image: PxbImageRefSpec
+    base_image: AlmalinuxBaseImageSpec
+    upstream: PerconaClusterUpstreamSpec
+    licensing: MysqlClusterLicensingSpec
+    tags: MysqlTagsSpec
+
+    @field_validator("series")
+    @classmethod
+    def validate_series(cls, v: str) -> str:
+        if not SERIES_RE.match(v):
+            raise ValueError(f"series must match MAJOR.MINOR (e.g. '8.0'), got: {v!r}")
+        return v
+
+    @field_validator("org", "image_repo")
+    @classmethod
+    def validate_repo(cls, v: str) -> str:
+        if not SAFE_REPO_RE.match(v):
+            raise ValueError(f"Invalid org/image_repo name: {v!r}")
+        return v
+
+    @field_validator("architectures")
+    @classmethod
+    def validate_unique_arches(
+        cls, v: list[Literal["linux/amd64", "linux/arm64"]]
+    ) -> list[Literal["linux/amd64", "linux/arm64"]]:
+        _validate_unique_list(list(v), "architectures")
+        return v
+
+    @field_validator("variants")
+    @classmethod
+    def validate_unique_variants(cls, v: list[Literal["standard"]]) -> list[Literal["standard"]]:
+        _validate_unique_list(list(v), "variants")
+        return v
+
+    @model_validator(mode="after")
+    def validate_trademark_and_consistency(self) -> MysqlClusterRecipe:
+        for field_name, val in (("org", self.org), ("image_repo", self.image_repo)):
+            lowered = val.lower()
+            for forbidden in ("percona", "xtradb", "galera", "codership"):
+                if forbidden in lowered:
+                    raise ValueError(
+                        f"Trademark policy violation (G5): {field_name} ({val!r}) must not contain "
+                        f"third-party trademark {forbidden!r}; use a neutral compat repo name such as 'mysql-cluster-compat'"
                     )
         if self.builder_image.tag != str(self.base_image.el_major):
             raise ValueError(
@@ -2046,7 +2317,17 @@ class RubyRecipe(StrictModel):
 
 
 Recipe = Annotated[
-    Union[MysqlRecipe, MysqlBackupRecipe, RuntimePhpRecipe, NginxRecipe, RedisRecipe, PostgresRecipe, PythonRecipe, RubyRecipe],
+    Union[
+        MysqlRecipe,
+        MysqlBackupRecipe,
+        MysqlClusterRecipe,
+        RuntimePhpRecipe,
+        NginxRecipe,
+        RedisRecipe,
+        PostgresRecipe,
+        PythonRecipe,
+        RubyRecipe,
+    ],
     Field(discriminator="product_type"),
 ]
 RECIPE_ADAPTER: TypeAdapter[Recipe] = TypeAdapter(Recipe)
@@ -2067,6 +2348,7 @@ def has_almalinux_base_image(recipe: Recipe) -> bool:
 # Resolve forward references for Union[BaseImageSpec, AlmalinuxBaseImageSpec]
 MysqlRecipe.model_rebuild()
 MysqlBackupRecipe.model_rebuild()
+MysqlClusterRecipe.model_rebuild()
 RedisRecipe.model_rebuild()
 
 
@@ -2135,6 +2417,32 @@ def validate_repo_references(repo_root: Path, recipe: Recipe) -> None:
         if recipe.licensing.primary_license not in offer_text and "GPLv2" not in offer_text:
             raise ValueError(
                 f"{mb_dir / 'SOURCE-OFFER.txt'} must reference primary license "
+                f"{recipe.licensing.primary_license!r}"
+            )
+    if isinstance(recipe, MysqlClusterRecipe):
+        mc_dir = (resolved_root / "images" / "mysql-cluster" / recipe.series).resolve()
+        required_docs = (
+            resolved_root / "images" / "common" / "LICENSE-APACHE-2.0",
+            mc_dir / "docker-entrypoint.sh",
+            mc_dir / "conf.d" / "99-openels-pxc.cnf",
+            mc_dir / "LICENSE.GPLv2",
+            mc_dir / "PERCONA-NOTICE",
+            mc_dir / "SOURCE-OFFER.txt",
+        )
+        for doc in required_docs:
+            if not doc.is_file() or doc.stat().st_size == 0:
+                raise FileNotFoundError(
+                    f"Missing or empty MySQL Cluster {recipe.series} artifact/legal document: {doc}"
+                )
+        offer_text = (mc_dir / "SOURCE-OFFER.txt").read_text(encoding="utf-8")
+        if f"{recipe.licensing.written_offer_years}-Year Written Offer" not in offer_text and "three (3) years" not in offer_text:
+            raise ValueError(
+                f"{mc_dir / 'SOURCE-OFFER.txt'} must document the "
+                f"{recipe.licensing.written_offer_years}-Year Written Offer"
+            )
+        if recipe.licensing.primary_license not in offer_text and "GPLv2" not in offer_text:
+            raise ValueError(
+                f"{mc_dir / 'SOURCE-OFFER.txt'} must reference primary license "
                 f"{recipe.licensing.primary_license!r}"
             )
     if isinstance(recipe, PostgresRecipe):
