@@ -49,6 +49,8 @@ CLUSTER_CNF="/etc/mysql/mysql.conf.d/50-openels-cluster.cnf"
 if [ "$(id -u)" = '0' ]; then
   mkdir -p "$DATADIR" /var/run/mysqld /var/log/mysql /etc/mysql/mysql.conf.d /etc/mysql/conf.d
   chown mysql:mysql /var/run/mysqld /var/log/mysql /etc/mysql/mysql.conf.d
+  chmod 0755 /etc/mysql /etc/mysql/conf.d
+  chmod 0775 /etc/mysql/mysql.conf.d
   chmod 1777 /var/run/mysqld
 
   if [ -d "$DATADIR" ]; then
@@ -120,6 +122,7 @@ if [ -w "$(dirname "$CLUSTER_CNF")" ] || [ -w "$CLUSTER_CNF" ]; then
       echo "ssl-key = ${TLS_KEY}"
     fi
   } > "$CLUSTER_CNF"
+  chmod 0644 "$CLUSTER_CNF"
 fi
 
 # Bootstrap initialization ONLY when datadir is empty AND CLUSTER_JOIN is empty

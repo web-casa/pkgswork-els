@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import tempfile
 import time
@@ -44,6 +46,8 @@ def _wait_pxc_synced(container: str, password: str, expected_size: int, timeout:
                 if size_str == str(expected_size) and state == "Synced" and ready == "ON":
                     return
                 last_err = f"size={size_str} state={state} ready={ready}"
+            else:
+                last_err = f"unexpected wsrep status rows ({len(lines)}): {lines!r}"
         else:
             last_err = (p.stdout + p.stderr).strip()
 
@@ -108,6 +112,7 @@ def test_g1_image_cleanliness_abi_sst_layout_and_licenses(mysql_cluster80_image:
     ldd /usr/sbin/mysqld | grep -q 'libssl.so.3'
     ldd /usr/lib64/mysql/libgalera_smm.so | grep -q 'libssl.so.3'
     ldd /usr/bin/pxc_extra/pxb-8.0/bin/xtrabackup | grep -q 'libssl.so.3'
+    setpriv --reuid=999 --regid=999 --init-groups my_print_defaults mysqld | grep -Fxq -- '--wsrep_provider=/usr/lib64/mysql/libgalera_smm.so'
     mysqld --version
     garbd --version 2>&1
     /usr/bin/pxc_extra/pxb-8.0/bin/xtrabackup --version 2>&1
@@ -143,6 +148,8 @@ def test_g2_3node_tls_galera_sst_multimaster_and_sigkill_ist_recovery(
         init_dir = tmp_path / "initdb"
         ssl_dir.mkdir(mode=0o755)
         init_dir.mkdir(mode=0o755)
+        os.chmod(ssl_dir, 0o755)
+        os.chmod(init_dir, 0o755)
 
         # Generate shared cluster TLS CA + server cert/key using openssl inside image (zero host deps)
         cert_script = """
@@ -413,4 +420,5 @@ def test_g4_supplychain_trivy_and_syft(mysql_cluster80_image: str) -> None:
     )
     assert trivy_res.returncode == 0
     syft_res = run_cmd(["syft", f"docker:{mysql_cluster80_image}", "-o", "spdx-json"], timeout=300)
-    assert '"spdxVersion": "SPDX-2.3"' in syft_res.stdout
+    spdx = json.loads(syft_res.stdout)
+    assert spdx.get("spdxVersion") == "SPDX-2.3"

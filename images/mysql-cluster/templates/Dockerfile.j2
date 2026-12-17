@@ -280,12 +280,16 @@ RUN set -eux; \
     sed -i '/^if \[\[ ! -x \$XTRABACKUP_24_PATH\/bin\/\$XTRABACKUP_BIN \]\]; then$/,/^# Verify our PXB 8\.0 version$/{/^# Verify our PXB 8\.0 version$/!s/^/# [openels-8.0-only] /}' /usr/bin/wsrep_sst_xtrabackup-v2; \
     mkdir -p /var/lib/mysql /var/lib/mysql-files /var/run/mysqld /var/log/mysql /docker-entrypoint-initdb.d /etc/mysql/conf.d /etc/mysql/mysql.conf.d /etc/mysql/ssl; \
     chown -R 999:0 /var/lib/mysql /var/lib/mysql-files /var/run/mysqld /var/log/mysql /etc/mysql; \
-    chmod -R g=u /var/lib/mysql /var/run/mysqld /var/log/mysql /etc/mysql; \
+    chmod 0755 /etc/mysql /etc/mysql/conf.d /etc/mysql/ssl; \
+    chmod 0775 /etc/mysql/mysql.conf.d; \
+    chmod 0644 /etc/mysql/mysql.conf.d/99-openels-pxc.cnf; \
+    chmod -R g=u /var/lib/mysql /var/run/mysqld /var/log/mysql; \
     chmod 750 /var/lib/mysql-files; \
     chmod 1777 /var/run/mysqld; \
     printf '# OpenELS container my.cnf — user /etc/mysql/conf.d/ loaded last (highest priority)\n!includedir /etc/mysql/mysql.conf.d/\n!includedir /etc/mysql/conf.d/\n' > /etc/mysql/my.cnf; \
+    chmod 0644 /etc/mysql/my.cnf; \
     ln -sf /usr/local/bin/docker-entrypoint.sh /entrypoint.sh; \
-    # Verify fixed UID/GID 999, EL{{ recipe.base_image.el_major }} glibc/OpenSSL ABI, zero missing shared libs, and exact versions
+    # Verify fixed UID/GID 999, EL{{ recipe.base_image.el_major }} glibc/OpenSSL ABI, zero missing shared libs, UID 999 config visibility, and exact versions
     test "$(id -u mysql)" = "999"; \
     test "$(id -g mysql)" = "999"; \
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc {{ recipe.base_image.glibc_version | replace(".", "\\.") }}$'; \
@@ -293,6 +297,7 @@ RUN set -eux; \
     for bin in /usr/sbin/mysqld /usr/bin/mysql /usr/bin/garbd /usr/lib64/mysql/libgalera_smm.so /usr/bin/pxc_extra/pxb-8.0/bin/xtrabackup /usr/bin/pxc_extra/pxb-8.0/bin/xbstream /usr/lib64/mysql/plugin/*.so; do \
       ! ldd "$bin" 2>&1 | grep -q 'not found'; \
     done; \
+    setpriv --reuid=999 --regid=999 --init-groups my_print_defaults mysqld | grep -Fxq -- '--wsrep_provider=/usr/lib64/mysql/libgalera_smm.so'; \
     mysqld --version | grep -Fq '{{ recipe.upstream.percona_version }}'; \
     /usr/bin/pxc_extra/pxb-8.0/bin/xtrabackup --version 2>&1 | grep -Fq '{{ recipe.pxb_image.percona_version }}'; \
     garbd --version 2>&1 | grep -Fq '{{ recipe.upstream.galera_version }}'
