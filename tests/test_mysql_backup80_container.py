@@ -326,7 +326,7 @@ def test_g3_xbcrypt_roundtrip(mysql_backup80_image: str) -> None:
       -i /tmp/plain.txt -o /tmp/enc.xbcrypt
     xbcrypt --decrypt --encrypt-algo=AES256 --encrypt-key=0123456789abcdef0123456789abcdef \
       -i /tmp/enc.xbcrypt -o /tmp/dec.txt
-    cmp -s /tmp/plain.txt /tmp/dec.txt
+    test "$(sha256sum < /tmp/plain.txt)" = "$(sha256sum < /tmp/dec.txt)"
     echo XBCRYPT_OK
     """
     res = run_cmd(
