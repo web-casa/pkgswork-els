@@ -34,6 +34,85 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # AlmaLinux RPM-GPG-KEY before installation; base OS security fixes are applied via microdnf upgrade.
 # hadolint ignore=DL3041
 RUN set -eux; \
+{% if recipe.base_image.el_major == 8 %}
+    # 1. Install shadow-utils first so fixed UID/GID 999 is reserved BEFORE systemd or postgresql RPMs
+    microdnf install -y --setopt=install_weak_deps=0 --nodocs shadow-utils; \
+    groupadd --system --gid 999 postgres; \
+    useradd --system --uid 999 --gid 999 --home-dir /var/lib/postgresql --create-home --shell /bin/bash postgres; \
+    chmod 0750 /var/lib/postgresql; \
+    mkdir -p /var/lib/postgresql/data /var/run/postgresql /docker-entrypoint-initdb.d /usr/share/doc/openels /usr/local/lib/openels; \
+    chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql; \
+    chmod 0700 /var/lib/postgresql/data; \
+    chmod 2775 /var/run/postgresql; \
+    # 2. Import AlmaLinux 8 GPG key and download + SHA-256/GPG-verify exact locked modular PostgreSQL RPMs
+    rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux; \
+    RPM_ARCH="$(rpm --eval '%{_arch}')"; \
+    mkdir -p /tmp/openels-rpms; \
+    download_locked_rpm() { \
+      fname="$1"; expected_sha="$2"; \
+      dest="/tmp/openels-rpms/${fname}"; \
+      url_active="https://repo.almalinux.org/almalinux/{{ recipe.base_image.el_major }}/AppStream/${RPM_ARCH}/os/Packages/${fname}"; \
+      url_vault="https://vault.almalinux.org/{{ recipe.base_image.el_minor }}/AppStream/${RPM_ARCH}/os/Packages/${fname}"; \
+      for candidate_url in "${url_active}" "${url_vault}"; do \
+        rm -f "${dest}"; \
+        if curl --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 -fsSL --retry 4 --retry-delay 2 -o "${dest}" "${candidate_url}" \
+          && printf '%s  %s\n' "${expected_sha}" "${dest}" | sha256sum -c - \
+          && rpmkeys --checksig "${dest}" \
+          && test -n "$(rpm -qp --qf '%{SIGPGP:pgpsig}%{SIGGPG:pgpsig}' "${dest}")"; then \
+          return 0; \
+        fi; \
+      done; \
+      echo "ERROR: Failed to download and verify SHA-256 + GPG signature for ${fname}" >&2; \
+      exit 1; \
+    }; \
+    case "${RPM_ARCH}" in \
+      x86_64) \
+{% for rpm in recipe.upstream.locked_rpms if rpm.arch == 'x86_64' %}
+        download_locked_rpm "{{ rpm.filename }}" "{{ rpm.sha256 }}"; \
+{% endfor %}
+        ;; \
+      aarch64) \
+{% for rpm in recipe.upstream.locked_rpms if rpm.arch == 'aarch64' %}
+        download_locked_rpm "{{ rpm.filename }}" "{{ rpm.sha256 }}"; \
+{% endfor %}
+        ;; \
+      *) \
+        echo "Unsupported RPM architecture: ${RPM_ARCH}" >&2; \
+        exit 1; \
+        ;; \
+    esac; \
+    # 3. Upgrade base OS and install non-modular runtime deps (incl. findutils, util-linux, libpq),
+    #    then install exact SHA-256 + GPG-verified local modular PostgreSQL RPMs via rpm -Uvh
+    microdnf upgrade -y --setopt=install_weak_deps=0 --nodocs; \
+    microdnf install -y --setopt=install_weak_deps=0 --nodocs \
+      findutils \
+      util-linux \
+      libpq \
+      glibc-langpack-en \
+      gzip \
+      xz \
+      zstd \
+      systemd \
+      pam \
+      libicu \
+      libxslt \
+      python3-libs \
+      perl-libs \
+      uuid; \
+    rpm -Uvh --test /tmp/openels-rpms/*.rpm; \
+    rpm -Uvh /tmp/openels-rpms/*.rpm; \
+    rm -rf /tmp/openels-rpms; \
+    microdnf clean all; \
+    rm -rf /var/cache/dnf /var/cache/yum /var/lib/pgsql/*; \
+    # 4. Assert fixed UID/GID 999, exact installed EVR, glibc version, and EL{{ recipe.base_image.el_major }} OpenSSL {{ recipe.base_image.openssl_series }}.x
+    test "$(id -u postgres)" = "999"; \
+    test "$(id -g postgres)" = "999"; \
+    test "$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}\n' postgresql-server)" = "{{ recipe.upstream.package_evr }}"; \
+    test "$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}\n' postgresql-contrib)" = "{{ recipe.upstream.package_evr }}"; \
+    getconf GNU_LIBC_VERSION | grep -Eq '^glibc {{ recipe.base_image.glibc_version | replace(".", "\\.") }}$'; \
+    rpm -q --qf '%{VERSION}\n' openssl-libs | grep -Eq '^{{ recipe.base_image.openssl_series | replace(".", "\\.") }}\.'; \
+    setpriv --reuid=999 --regid=999 --init-groups -- postgres --version
+{% else %}
     # 1. Pre-create fixed UID/GID 999 BEFORE RPM installation (prevents AlmaLinux default UID 26)
     groupadd --system --gid 999 postgres; \
     useradd --system --uid 999 --gid 999 --home-dir /var/lib/postgresql --create-home --shell /bin/bash postgres; \
@@ -108,6 +187,7 @@ RUN set -eux; \
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc {{ recipe.base_image.glibc_version | replace(".", "\\.") }}$'; \
     rpm -q --qf '%{VERSION}\n' openssl-libs | grep -Eq '^{{ recipe.base_image.openssl_series | replace(".", "\\.") }}\.'; \
     setpriv --reuid=999 --regid=999 --init-groups -- postgres --version
+{% endif %}
 
 COPY --chmod=0644 common/openels-guard.sh /usr/local/lib/openels/openels-guard.sh
 COPY --chmod=0644 common/LICENSE-APACHE-2.0 /usr/share/doc/openels/LICENSE-APACHE-2.0

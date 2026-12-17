@@ -420,6 +420,37 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
 
             slug = f"postgres-{recipe.series}"
             repo_data_path = f"api/v1/postgres/{recipe.series}.json"
+            if int(recipe.series) < 13:
+                collation_note = (
+                    f"Built on AlmaLinux {recipe.base_image.el_minor} (glibc {recipe.base_image.glibc_version}). "
+                    f"Migrating an existing PostgreSQL {recipe.series} PGDATA volume from Debian/Ubuntu (e.g. glibc 2.31 or 2.36) "
+                    "is blocked by default via the pre-start collation guard to prevent silent B-tree/UNIQUE index corruption; "
+                    f"use logical pg_dumpall migration or follow the documented PostgreSQL {recipe.series} REINDEX INDEX CONCURRENTLY / "
+                    "REINDEX DATABASE + openels-stamp-pgdata procedure (PostgreSQL 12 does not track libc collation versions and does not "
+                    "support ALTER DATABASE ... REFRESH COLLATION VERSION; refresh ICU collations via ALTER COLLATION ... REFRESH VERSION if used)."
+                )
+            else:
+                collation_note = (
+                    f"Built on AlmaLinux {recipe.base_image.el_minor} (glibc {recipe.base_image.glibc_version}). "
+                    f"Migrating an existing PostgreSQL {recipe.series} PGDATA volume from Debian/Ubuntu (e.g. glibc 2.31 or 2.36) "
+                    "is blocked by default via the pre-start collation guard to prevent silent B-tree/UNIQUE index corruption; "
+                    f"use logical pg_dumpall migration or follow the documented PostgreSQL {recipe.series} REINDEX + "
+                    "ALTER COLLATION REFRESH VERSION + openels-stamp-pgdata procedure."
+                )
+
+            if recipe.base_image.openssl_series == "3.5":
+                openssl_note = (
+                    f"Includes system OpenSSL {recipe.base_image.openssl_series}.x supporting hybrid post-quantum TLS 1.3 "
+                    "key exchange (X25519MLKEM768) when peers negotiate it, mitigating harvest-now-decrypt-later (HNDL) risk; "
+                    "this does not constitute NSA CNSA 2.0 compliance."
+                )
+            else:
+                openssl_note = (
+                    f"Includes AlmaLinux {recipe.base_image.el_major} system OpenSSL {recipe.base_image.openssl_series}.x "
+                    "(classical TLS 1.3 only; does not include NIST ML-KEM/ML-DSA post-quantum algorithms). "
+                    "Keep database traffic inside private networks or terminate public PQC-sensitive TLS behind an OpenSSL 3.5+ proxy."
+                )
+
             api_payload = {
                 "schema_version": 1,
                 "slug": slug,
@@ -452,8 +483,8 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                 },
                 "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
                 "known_limitations": [
-                    f"Built on AlmaLinux {recipe.base_image.el_minor} (glibc {recipe.base_image.glibc_version}). Migrating an existing PostgreSQL {recipe.series} PGDATA volume from Debian/Ubuntu (e.g. glibc 2.31 or 2.36) is blocked by default via the pre-start collation guard to prevent silent B-tree/UNIQUE index corruption; use logical pg_dumpall migration or follow the documented PostgreSQL {recipe.series} REINDEX + ALTER COLLATION REFRESH VERSION + openels-stamp-pgdata procedure.",
-                    f"Includes system OpenSSL {recipe.base_image.openssl_series}.x supporting hybrid post-quantum TLS 1.3 key exchange (X25519MLKEM768) when peers negotiate it, mitigating harvest-now-decrypt-later (HNDL) risk; this does not constitute NSA CNSA 2.0 compliance.",
+                    collation_note,
+                    openssl_note,
                     "Includes postgresql-contrib extensions (pg_stat_statements, pgcrypto, uuid-ossp, pg_trgm, hstore); third-party binary extensions such as PostGIS or pgvector are not bundled.",
                 ],
                 "licensing": recipe.licensing.model_dump(),

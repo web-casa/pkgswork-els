@@ -7,12 +7,13 @@
 
 ---
 
-## Active Production Stacks (10 Series)
+## Active Production Stacks (11 Series)
 
 | Stack | Floating Tags | Immutable Tags (Recommended for Prod) | Upstream Security Source | Architectures |
 | --- | --- | --- | --- | --- |
 | **MySQL 8.0** *(compatible)* | `ghcr.io/web-casa/mysql-compat:8.0`<br>`ghcr.io/web-casa/mysql-compat:8.0-ubuntu24.04` | `ghcr.io/web-casa/mysql-compat:8.0.46-ubuntu24.04.6-r2` | Canonical Ubuntu 24.04 LTS (`noble/main`, Standard Support through `2029-05`) | `linux/amd64`, `linux/arm64` |
 | **PostgreSQL 13** *(compatible)* | `ghcr.io/web-casa/postgres-compat:13`<br>`ghcr.io/web-casa/postgres-compat:13.23` | `ghcr.io/web-casa/postgres-compat:13.23-11.el9_9-r1` | AlmaLinux 9 Full-Life `appstream` RPM (`postgresql-13.23-11.el9_9`, through `2032-05-31`, OpenSSL `3.5.x`) | `linux/amd64`, `linux/arm64` |
+| **PostgreSQL 12** *(compatible, EL8)* | `ghcr.io/web-casa/postgres-compat:12`<br>`ghcr.io/web-casa/postgres-compat:12.22` | `ghcr.io/web-casa/postgres-compat:12.22-13.module_el8.10.0-4399-a5f6e026-r1` | AlmaLinux 8 Full-Life `postgresql:12` module stream (`postgresql-12.22-13.module_el8.10.0+4399+a5f6e026`, through `2029-05-31`, OpenSSL `1.1.1k`) | `linux/amd64`, `linux/arm64` |
 | **Redis 6.2** *(BSD-3-Clause, EL9)* | `ghcr.io/web-casa/redis-compat:6.2`<br>`ghcr.io/web-casa/redis-compat:6.2-el9` | `ghcr.io/web-casa/redis-compat:6.2.24-2.el9_9-r1` | AlmaLinux 9 Full-Life `appstream` RPM (`redis-6.2.24-2.el9_9`, through `2032-05-31`, OpenSSL `3.5.x`) | `linux/amd64`, `linux/arm64` |
 | **Redis 7.0** *(BSD-3-Clause)* | `ghcr.io/web-casa/redis-compat:7.0`<br>`ghcr.io/web-casa/redis-compat:7.0-bookworm` | `ghcr.io/web-casa/redis-compat:7.0.15-deb12u10-r2` | Debian 12 LTS `bookworm-security` (`best_effort` through `2028-06-30`) | `linux/amd64`, `linux/arm64` |
 | **Nginx 1.24** *(compatible)* | `ghcr.io/web-casa/nginx-compat:1.24`<br>`ghcr.io/web-casa/nginx-compat:1.24-ubuntu24.04` | `ghcr.io/web-casa/nginx-compat:1.24.0-2ubuntu7.23-r1` | Canonical Ubuntu 24.04 LTS (`noble/main`, Standard Support through `2029-05`) | `linux/amd64`, `linux/arm64` |
@@ -62,10 +63,10 @@ gh attestation verify "oci://ghcr.io/web-casa/mysql-compat@sha256:<DIGEST>" \
   - `myisam_recover_options`: `BACKUP` (Ubuntu default) vs `OFF` (official)
   - Disabled `ndbcluster`/`ndbinfo` plugins are not compiled in Ubuntu's package.
 
-### PostgreSQL 13 (`ghcr.io/web-casa/postgres-compat:13`)
-- **Drop-in tested against `postgres:13`**: Fixed `UID/GID 999:999` (avoiding AlmaLinux default `UID 26` conflicts), `PGDATA=/var/lib/postgresql/data`, `postgresql-contrib` (`pg_stat_statements`, `pgcrypto`, `uuid-ossp`, `pg_trgm`, `hstore`), and full `/docker-entrypoint-initdb.d/` support.
-- **Pre-start `glibc` / ICU Collation Guard**: Records `{pg_major, distro_id, glibc_version, icu_version}` in `$PGDATA/.openels-pgdata-meta.json`. Mounting an existing PGDATA volume initialized on a different `glibc` (e.g. Debian 11 `2.31` or Debian 12 `2.36` into AlmaLinux 9 `2.34`) is blocked by default to prevent silent B-tree / `UNIQUE` index corruption; use `pg_dumpall` (recommended) or `OPENELS_ALLOW_COLLATION_MIGRATION=1` + PG 13 `REINDEX` / `ALTER COLLATION ... REFRESH VERSION` + `openels-stamp-pgdata`.
-- **EL9 OpenSSL `3.5.x` + 100% Copyleft SRPM Archival**: Includes AlmaLinux 9 OpenSSL `3.5.x` (supports hybrid post-quantum TLS 1.3 key exchange `X25519MLKEM768` when peers negotiate it, mitigating HNDL risk; does not constitute NSA CNSA 2.0 compliance). Every release immutably archives 100% of installed Copyleft SRPMs (base-layer deduplicated + incremental bundle) enforced by Gate G5.
+### PostgreSQL 13 & 12 (`ghcr.io/web-casa/postgres-compat:{13,12}`)
+- **Drop-in tested against `postgres:13` and `postgres:12`**: Fixed `UID/GID 999:999` (avoiding AlmaLinux default `UID 26` conflicts), `PGDATA=/var/lib/postgresql/data`, `postgresql-contrib` (`pg_stat_statements`, `pgcrypto`, `uuid-ossp`, `pg_trgm`, `hstore`), and full `/docker-entrypoint-initdb.d/` support.
+- **Pre-start `glibc` / ICU Collation Guard**: Records `{pg_major, distro_id, os_family, glibc_version, icu_version}` in `$PGDATA/.openels-pgdata-meta.json`. Mounting an existing PGDATA volume initialized on a different `glibc` (e.g. Debian 11 `2.31` or Debian 12 `2.36` into AlmaLinux 9 `2.34` or AlmaLinux 8 `2.28`) is blocked by default to prevent silent B-tree / `UNIQUE` index corruption; use `pg_dumpall` (recommended) or `OPENELS_ALLOW_COLLATION_MIGRATION=1` + version-specific `REINDEX` (`REINDEX INDEX CONCURRENTLY` / `REINDEX DATABASE`, plus `ALTER COLLATION ... REFRESH VERSION` for tracked collations on PG 13 or ICU collations on PG 12) + `openels-stamp-pgdata`.
+- **Cryptographic Boundaries & 100% Copyleft SRPM Archival**: PostgreSQL 13 (AlmaLinux 9, through `2032-05`) includes OpenSSL `3.5.x` (supports hybrid post-quantum TLS 1.3 key exchange `X25519MLKEM768` when peers negotiate it, mitigating HNDL risk; does not constitute NSA CNSA 2.0 compliance). PostgreSQL 12 (AlmaLinux 8 `postgresql:12` module stream, through `2029-05`) uses OpenSSL `1.1.1k` (classical TLS 1.3 only; does not include NIST ML-KEM/ML-DSA algorithms — keep inside isolated networks or behind an OpenSSL 3.5+ proxy). Every release immutably archives 100% of installed Copyleft SRPMs (base-layer deduplicated + incremental bundle) enforced by Gate G5.
 
 ### Nginx 1.24 (`ghcr.io/web-casa/nginx-compat:1.24`), Redis 6.2 / 7.0 (`ghcr.io/web-casa/redis-compat:{6.2,7.0}`) & Python 3.9 (`ghcr.io/web-casa/python-compat:{3.9,3.9-dev}`)
 - **Nginx 1.24**: Fixed `nginx` (`101:101`), `/docker-entrypoint.d/` (`10-listen-on-ipv6-by-default.sh`, `20-envsubst-on-templates.sh`, `30-tune-worker-processes.sh`, `.envsh`), stdout/stderr logs, Ubuntu 24.04 OpenSSL `3.0.x` (for public edge TLS requiring hybrid PQC `X25519MLKEM768`, terminate behind an OpenSSL 3.5+ proxy).

@@ -1307,10 +1307,11 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "web-casa/pkgswork-els" in catalog["oidc_identity_regex"]
 
     stacks = catalog["stacks"]
-    assert len(stacks) == 10
+    assert len(stacks) == 11
     expected_slugs = {
         "mysql-8.0",
         "nginx-1.24",
+        "postgres-12",
         "postgres-13",
         "python-3.9",
         "redis-6.2",
@@ -2449,3 +2450,118 @@ def test_stage2b2_el9_redis62_and_dual_variant_python39_models_render_watch_and_
     assert isinstance(r62_b, RedisRecipe) and r62_b.tags.immutable == "6.2.24-2.el9_9-r2"
     assert isinstance(py39_b, PythonRecipe) and py39_b.immutable_tag("standard") == "3.9.25-18.el9_9-r2"
     assert py39_b.immutable_tag("dev") == "3.9.25-18.el9_9-dev-r2"
+
+
+def test_stage2b3_el8_postgres12_modular_recipe_gpg_bundle_and_render(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from openels.verify_source import _select_active_primary_gpg_fingerprint
+
+    # 1. PostgreSQL 12 EL8 modular recipe validation & deduplicated EL8 SRPM tag
+    pg12 = load_recipe(repo_root / "recipes" / "postgres" / "12.yaml")
+    assert isinstance(pg12, PostgresRecipe)
+    assert pg12.base_image.el_major == 8
+    assert pg12.base_image.el_minor == "8.10"
+    assert pg12.base_image.glibc_version == "2.28"
+    assert pg12.base_image.openssl_series == "1.1"
+    assert pg12.upstream.module_stream == "postgresql:12"
+    assert pg12.base_srpm_release_tag() == "srpms-almalinux8-771e3223b490"
+    assert len(pg12.upstream.locked_rpms) == 6
+    assert {r.name for r in pg12.upstream.locked_rpms} == {
+        "postgresql",
+        "postgresql-contrib",
+        "postgresql-server",
+    }
+
+    # 2. Rendered API contract truthfully reports classical OpenSSL 1.1.x (NO PQC claim) & PG 12 collation rules
+    api_pg12 = json.loads((repo_root / "api" / "v1" / "postgres" / "12.json").read_text(encoding="utf-8"))
+    assert api_pg12["slug"] == "postgres-12"
+    assert api_pg12["upstream"]["module_stream"] == "postgresql:12"
+    assert api_pg12["deduplicated_base_srpm_release_tag"] == "srpms-almalinux8-771e3223b490"
+    lim_text = " ".join(api_pg12["known_limitations"])
+    assert "OpenSSL 1.1.x (classical TLS 1.3 only" in lim_text
+    assert "X25519MLKEM768" not in lim_text
+    assert "REINDEX INDEX CONCURRENTLY" in lim_text
+
+    # 3. Rendered PG 12 Dockerfile installs EL8 runtime deps (shadow-utils, findutils, util-linux, libpq) & checks GPG
+    pg12_df = (repo_root / "images" / "postgres" / "12" / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM docker.io/library/almalinux:8-minimal@sha256:771e3223b490" in pg12_df
+    assert "rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-AlmaLinux;" in pg12_df
+    for dep in ("shadow-utils", "findutils", "util-linux", "libpq", "rpm -Uvh --test"):
+        assert dep in pg12_df
+
+    # 4. Active GPG primary key selector handles AlmaLinux 8 (1 expired historical + 1 active key) and fails closed otherwise
+    el8_bundle = (
+        "pub:e:4096:1:488FCF7C3ABB34F8:1610451214:1705059214::-:::c::::::23::0:\n"
+        "fpr:::::::::5E9B8F5617B5066CE92057C3488FCF7C3ABB34F8:\n"
+        "uid:e::::1610451214::HASH1::AlmaLinux <packager@almalinux.org>::::::::::0:\n"
+        "pub:-:4096:1:2AE81E8ACED7258B:1696928879:::-:::scSC::::::23::0:\n"
+        "fpr:::::::::BC5EDDCADF502C077F1582882AE81E8ACED7258B:\n"
+        "uid:-::::1696928879::HASH2::AlmaLinux OS 8 <packager@almalinux.org>::::::::::0:\n"
+    )
+    assert _select_active_primary_gpg_fingerprint(el8_bundle) == (
+        "BC5EDDCADF502C077F1582882AE81E8ACED7258B",
+        2,
+    )
+
+    two_active = el8_bundle.replace("pub:e:", "pub:-:")
+    with pytest.raises(RuntimeError, match="2 active primary key"):
+        _select_active_primary_gpg_fingerprint(two_active)
+
+    only_expired = (
+        "pub:e:4096:1:488FCF7C3ABB34F8:1610451214:1705059214::-:::c::::::23::0:\n"
+        "fpr:::::::::5E9B8F5617B5066CE92057C3488FCF7C3ABB34F8:\n"
+    )
+    with pytest.raises(RuntimeError, match="0 active primary key"):
+        _select_active_primary_gpg_fingerprint(only_expired)
+
+    # 5. Atomic apply_watch_report & apply_base_report for modular EL8 PG 12
+    work = tmp_path / "repo"
+    dst = work / "recipes/postgres/12.yaml"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text((repo_root / "recipes/postgres/12.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+
+    new_evr = "0:12.22-14.module_el8.10.0+4500+deadbeef"
+    new_srpm = "postgresql-12.22-14.module_el8.10.0+4500+deadbeef.src.rpm"
+    upd_report = WatchReport(
+        checked_at="2026-12-18T00:00:00Z",
+        postgres=[
+            AlmalinuxWatchResult(
+                recipe_path="recipes/postgres/12.yaml",
+                series="12",
+                el_major=8,
+                el_minor="8.10",
+                module_stream="postgresql:12",
+                current_evr=pg12.upstream.package_evr,
+                latest_evr=new_evr,
+                evaluated_evr=new_evr,
+                update_available=True,
+                locked_rpms=[
+                    AlmalinuxLockedRpmRef(
+                        name=name,
+                        evr=new_evr,
+                        arch=arch,
+                        repo_id="appstream",
+                        filename=f"{name}-12.22-14.module_el8.10.0+4500+deadbeef.{arch}.rpm",
+                        sha256="3" * 64,
+                        srpm=new_srpm,
+                    )
+                    for arch in ("x86_64", "aarch64")
+                    for name in ("postgresql", "postgresql-contrib", "postgresql-server")
+                ],
+                primary_srpm=AlmalinuxSrpmRef(
+                    filename=new_srpm,
+                    repo_id="appstream",
+                    url=f"https://vault.almalinux.org/8.10/AppStream/Source/Packages/{new_srpm}",
+                    sha256="4" * 64,
+                ),
+                recent_alsas=["ALSA-2026:123456"],
+                post_eol_cves=["CVE-2026-99998"],
+            )
+        ],
+    )
+    assert len(apply_watch_report(work, upd_report)) == 1
+    reloaded = load_recipe(dst)
+    assert isinstance(reloaded, PostgresRecipe)
+    assert reloaded.upstream.package_evr == new_evr
+    assert reloaded.tags.immutable == "12.22-14.module_el8.10.0-4500-deadbeef-r1"

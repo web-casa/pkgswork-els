@@ -55,7 +55,7 @@ OpenELS fulfills GPLv2 §2(a) and §3 obligations through three mandatory releas
      - OpenELS for PHP images: [`images/runtime-php/common/SOURCE-OFFER.txt`](../images/runtime-php/common/SOURCE-OFFER.txt)
      - Nginx Compat images: [`images/nginx/1.24/SOURCE-OFFER.txt`](../images/nginx/1.24/SOURCE-OFFER.txt)
      - Redis Compat images: [`images/redis/6.2/SOURCE-OFFER.txt`](../images/redis/6.2/SOURCE-OFFER.txt), [`images/redis/7.0/SOURCE-OFFER.txt`](../images/redis/7.0/SOURCE-OFFER.txt)
-     - PostgreSQL Compat images: [`images/postgres/13/SOURCE-OFFER.txt`](../images/postgres/13/SOURCE-OFFER.txt)
+     - PostgreSQL Compat images: [`images/postgres/12/SOURCE-OFFER.txt`](../images/postgres/12/SOURCE-OFFER.txt), [`images/postgres/13/SOURCE-OFFER.txt`](../images/postgres/13/SOURCE-OFFER.txt)
      - Python Compat images: [`images/python/3.9/SOURCE-OFFER.txt`](../images/python/3.9/SOURCE-OFFER.txt)
 
 ---
@@ -72,14 +72,14 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 | **Nginx 1.24** | `BSD-2-Clause` | `nginxinc/docker-nginx` (`BSD-2-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/nginx-compat` (no F5/NGINX endorsement or logo) |
 | **Redis 7.0** | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
 | **Redis 6.2** *(AlmaLinux 9 Full-Life)* | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (verified BSD-3-Clause `COPYING`; no Redis Ltd. endorsement) |
-| **PostgreSQL 13** | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
+| **PostgreSQL 13** *(AlmaLinux 9 Full-Life)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
+| **PostgreSQL 12** *(AlmaLinux 8 `postgresql:12` Full-Life)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
 | **Python 3.9** *(AlmaLinux 9 Full-Life, `standard` + `dev`)* | `PSF-2.0` | Direct `CMD ["python3"]` (no custom entrypoint; `LICENSE.PSF` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
 
 ### Planned Phase 3–4 Stacks
 
 | Planned Stack | Primary License | Entrypoint Upstream & License | Required Image Repo & Trademark Boundary |
 | --- | --- | --- | --- |
-| **PostgreSQL 12** *(AlmaLinux 8)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
 | **MySQL 5.7** *(Percona public source)* | `GPL-2.0-only` | `docker-library/mysql` (`GPL-2.0-only`, GPLv2 §2(a) modified header) + `openels-guard.sh` | `ghcr.io/web-casa/mysql-compat:5.7` (no Oracle/Percona endorsement or logo; full source + Boost 1.59 archive) |
 
 ### 5.1 Full-Image RPM Copyleft SRPM Archival Obligation (`almalinux_rpm`)

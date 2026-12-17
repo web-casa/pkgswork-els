@@ -12,7 +12,7 @@ RPM_EVR_RE = re.compile(r"^(?:(?P<epoch>\d+):)?(?P<version>[A-Za-z0-9._~^+]+)-(?
 RPM_MODULE_REL_RE = re.compile(r"\.module_el\d")
 ALSA_ID_RE = re.compile(r"\bALSA-\d{4}:\d+\b")
 CVE_ID_EXTRACT_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
-DEFAULT_MAX_DECOMPRESSED_BYTES = 384 * 1024 * 1024
+DEFAULT_MAX_DECOMPRESSED_BYTES = 768 * 1024 * 1024
 
 # Copyleft license family tokens in SPDX 2.x/3.x and legacy Fedora RPM short-names.
 # Evaluated after stripping trailing 'WITH <exception>' / 'with exceptions'.

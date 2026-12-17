@@ -1416,12 +1416,19 @@ class PostgresRecipe(StrictModel):
                 f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
                 f"must belong to PostgreSQL major series {self.series!r}"
             )
-        required_pg_pkgs = (
-            "postgresql",
-            "postgresql-server",
-            "postgresql-contrib",
-            "postgresql-private-libs",
-        )
+        if self.base_image.el_major == 8:
+            required_pg_pkgs: tuple[str, ...] = (
+                "postgresql",
+                "postgresql-server",
+                "postgresql-contrib",
+            )
+        else:
+            required_pg_pkgs = (
+                "postgresql",
+                "postgresql-server",
+                "postgresql-contrib",
+                "postgresql-private-libs",
+            )
         required_arches = [OCI_PLATFORM_TO_RPM_ARCH[a] for a in self.architectures]
         by_pair = {(r.name, r.arch): r for r in self.upstream.locked_rpms}
         for arch in required_arches:

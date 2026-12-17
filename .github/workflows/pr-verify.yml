@@ -16,6 +16,7 @@ on:
           - nginx-1.24
           - redis-6.2
           - redis-7.0
+          - postgres-12
           - postgres-13
           - python-3.9
           - runtime-all
@@ -173,7 +174,7 @@ jobs:
                       selected_nginx.update(nginx_series)
                   if f.startswith(("recipes/redis/", "images/redis/", "tests/test_redis_container.py", "tests/test_redis62_container.py")):
                       selected_redis.update(redis_series)
-                  if f.startswith(("recipes/postgres/", "images/postgres/", "tests/test_postgres_container.py")):
+                  if f.startswith(("recipes/postgres/", "images/postgres/", "tests/test_postgres_container.py", "tests/test_postgres12_container.py")):
                       selected_postgres.update(postgres_series)
                   if f.startswith(("recipes/python/", "images/python/", "tests/test_python39_container.py")):
                       selected_python.update(python_series)
@@ -418,14 +419,19 @@ jobs:
           cache-from: type=gha,scope=postgres-${{ matrix.series }}-${{ matrix.arch }}
           cache-to: ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && format('type=gha,mode=max,scope=postgres-{0}-{1}', matrix.series, matrix.arch) || '' }}
 
-      - name: Run PostgreSQL ${{ matrix.series }} G1-G5 QA suite (incl. cross-glibc guard & OpenSSL 3.5)
+      - name: Run PostgreSQL ${{ matrix.series }} G1-G5 QA suite (incl. cross-glibc guard & TLS 1.3)
         if: matrix.stack_type == 'postgres'
         env:
           SERIES: ${{ matrix.series }}
         run: |
           set -eux
-          OPENELS_POSTGRES13_IMAGE="openels-pr/postgres-compat:${SERIES}" \
-            uv run --project tools pytest -v -m container tests/test_postgres_container.py
+          if [ "${SERIES}" = "12" ]; then
+            OPENELS_POSTGRES12_IMAGE="openels-pr/postgres-compat:${SERIES}" \
+              uv run --project tools pytest -v -m container tests/test_postgres12_container.py
+          else
+            OPENELS_POSTGRES13_IMAGE="openels-pr/postgres-compat:${SERIES}" \
+              uv run --project tools pytest -v -m container tests/test_postgres_container.py
+          fi
 
       - name: Build Python ${{ matrix.series }} standard image (native ${{ matrix.arch }})
         if: matrix.stack_type == 'python'

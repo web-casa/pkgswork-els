@@ -551,6 +551,34 @@ _ALMALINUX_REPO_DIR_NAME: dict[str, str] = {
 }
 
 
+def _parse_primary_gpg_keys(colon_output: str) -> list[tuple[str, str]]:
+    """Extract (validity, primary_fingerprint) pairs for every `pub` record in `gpg --with-colons`."""
+    keys: list[tuple[str, str]] = []
+    in_primary = False
+    current_validity = ""
+    current_fpr = ""
+    for line in colon_output.splitlines():
+        fields = line.split(":")
+        rec_type = fields[0] if fields else ""
+        if rec_type == "pub":
+            if in_primary and current_fpr:
+                keys.append((current_validity, current_fpr))
+            in_primary = True
+            current_validity = fields[1].strip().lower() if len(fields) > 1 else ""
+            current_fpr = ""
+        elif rec_type == "sub":
+            if in_primary and current_fpr:
+                keys.append((current_validity, current_fpr))
+            in_primary = False
+            current_validity = ""
+            current_fpr = ""
+        elif rec_type == "fpr" and in_primary and not current_fpr and len(fields) > 9:
+            current_fpr = fields[9].strip().upper()
+    if in_primary and current_fpr:
+        keys.append((current_validity, current_fpr))
+    return keys
+
+
 def _parse_single_primary_gpg_fingerprint(colon_output: str) -> str:
     """Extract the primary pubkey fingerprint from `gpg --with-colons`, rejecting multi-key bundles."""
     pub_count = 0
@@ -577,12 +605,34 @@ def _parse_single_primary_gpg_fingerprint(colon_output: str) -> str:
     return primary_fpr
 
 
+def _select_active_primary_gpg_fingerprint(colon_output: str) -> tuple[str, int]:
+    """Select the single active (non-expired, non-revoked) primary GPG fingerprint.
+
+    Supports official distro key bundles like RPM-GPG-KEY-AlmaLinux-8 that retain one expired
+    historical key alongside the single active signing key, while still failing closed if zero
+    or more than one active primary key is present.
+    Returns (active_fingerprint, total_primary_key_count).
+    """
+    keys = _parse_primary_gpg_keys(colon_output)
+    if not keys:
+        raise RuntimeError("Unable to extract any primary GPG key fingerprint (pub_count=0)")
+    active = [fpr for validity, fpr in keys if validity not in ("e", "r")]
+    if len(active) != 1:
+        raise RuntimeError(
+            f"Refusing GPG key bundle with {len(active)} active primary key(s) "
+            f"(expected exactly 1 active primary key; total primary keys={len(keys)})"
+        )
+    return active[0], len(keys)
+
+
 def _dearmor_and_verify_gpg_key(
     key_bytes: bytes,
     expected_fingerprint: str,
     keyring_path: Path,
 ) -> None:
-    """Verify key file contains exactly one primary PGP key matching expected_fingerprint, then dearmor."""
+    """Verify key file has exactly one active primary PGP key matching expected_fingerprint,
+    and write ONLY that single verified key to keyring_path.
+    """
     with tempfile.NamedTemporaryFile(prefix="openels-gpgkey-", delete=True) as tf:
         tf.write(key_bytes)
         tf.flush()
@@ -593,19 +643,51 @@ def _dearmor_and_verify_gpg_key(
         )
         if proc.returncode != 0:
             raise RuntimeError(f"Failed to inspect AlmaLinux GPG key: {proc.stderr.strip()}")
-        primary_fpr = _parse_single_primary_gpg_fingerprint(proc.stdout)
+        primary_fpr, total_keys = _select_active_primary_gpg_fingerprint(proc.stdout)
         if primary_fpr != expected_fingerprint.upper():
             raise RuntimeError(
                 f"AlmaLinux primary GPG key fingerprint mismatch: expected {expected_fingerprint.upper()}, "
                 f"got {primary_fpr!r}"
             )
-        dearmor = subprocess.run(
-            ["gpg", "--batch", "--yes", "--dearmor", "-o", str(keyring_path), tf.name],
-            capture_output=True,
-            text=True,
-        )
-        if dearmor.returncode != 0:
-            raise RuntimeError(f"Failed to dearmor AlmaLinux GPG key: {dearmor.stderr.strip()}")
+        if total_keys == 1:
+            dearmor = subprocess.run(
+                ["gpg", "--batch", "--yes", "--dearmor", "-o", str(keyring_path), tf.name],
+                capture_output=True,
+                text=True,
+            )
+            if dearmor.returncode != 0:
+                raise RuntimeError(f"Failed to dearmor AlmaLinux GPG key: {dearmor.stderr.strip()}")
+        else:
+            # Export ONLY the verified active key so gpgv never trusts historical/expired keys in the bundle
+            with tempfile.TemporaryDirectory(prefix="openels-gpghome-") as gh_str:
+                os.chmod(gh_str, 0o700)
+                imp = subprocess.run(
+                    ["gpg", "--homedir", gh_str, "--batch", "--import", tf.name],
+                    capture_output=True,
+                    text=True,
+                )
+                if imp.returncode != 0:
+                    raise RuntimeError(f"Failed to import AlmaLinux GPG key bundle: {imp.stderr.strip()}")
+                exp = subprocess.run(
+                    [
+                        "gpg",
+                        "--homedir",
+                        gh_str,
+                        "--batch",
+                        "--yes",
+                        "--export",
+                        "-o",
+                        str(keyring_path),
+                        expected_fingerprint.upper(),
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if exp.returncode != 0 or not keyring_path.is_file() or keyring_path.stat().st_size == 0:
+                    raise RuntimeError(
+                        f"Failed to export verified active AlmaLinux GPG key {expected_fingerprint.upper()}: "
+                        f"{exp.stderr.strip()}"
+                    )
 
 
 def _fetch_verified_rpm_primary_packages(

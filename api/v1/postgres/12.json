@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "slug": "postgres-12",
+  "product_type": "postgres",
+  "series": "12",
+  "recipe": "recipes/postgres/12.yaml",
+  "repository": "ghcr.io/web-casa/postgres-compat",
+  "architectures": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "tags": {
+    "immutable": "12.22-13.module_el8.10.0-4399-a5f6e026-r1",
+    "floating": [
+      "12",
+      "12.22"
+    ]
+  },
+  "base_image": {
+    "repository": "docker.io/library/almalinux",
+    "tag": "8-minimal",
+    "digest": "sha256:771e3223b49005328247f22e21f41164dab2f5c3f80ba06f6f970cfd0fb3691a",
+    "el_major": 8,
+    "el_minor": "8.10",
+    "glibc_version": "2.28",
+    "openssl_series": "1.1",
+    "gpg_key_url": "https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-8",
+    "gpg_key_fingerprint": "BC5EDDCADF502C077F1582882AE81E8ACED7258B"
+  },
+  "upstream": {
+    "provider": "AlmaLinux 8 AppStream (postgresql:12 Full-Life)",
+    "maintenance_tier": "tier1_enterprise_lts",
+    "maintenance_note": "Modular RHEL/AlmaLinux 8 Full-Life PostgreSQL 12 (postgresql:12) RPM stream with enterprise security backports through 2029-05-31 and system OpenSSL 1.1.1k (classical TLS 1.3 only; does not include NIST ML-KEM/ML-DSA post-quantum algorithms).",
+    "support_until": "2029-05",
+    "source_name": "postgresql",
+    "repo_ids": [
+      "appstream"
+    ],
+    "module_stream": "postgresql:12",
+    "package_evr": "0:12.22-13.module_el8.10.0+4399+a5f6e026",
+    "upstream_base_version": "12.22",
+    "eol_baseline_evr": "0:12.22-1.module_el8.10.0+3927+7f0fab70",
+    "errata_feed_url": "https://errata.almalinux.org/8/errata.full.json",
+    "oval_url": "https://security.almalinux.org/oval/org.almalinux.alsa-8.xml",
+    "primary_srpm": {
+      "filename": "postgresql-12.22-13.module_el8.10.0+4399+a5f6e026.src.rpm",
+      "repo_id": "appstream",
+      "url": "https://vault.almalinux.org/8.10/AppStream/Source/Packages/postgresql-12.22-13.module_el8.10.0+4399+a5f6e026.src.rpm",
+      "sha256": "baaf05ebc500d0f3ce57dd4a9a9fd630031003195c5ea5c791a928c094b81a80"
+    },
+    "recent_alsas": [
+      "ALSA-2026:107012",
+      "ALSA-2026:72274",
+      "ALSA-2026:69924",
+      "ALSA-2026:52396",
+      "ALSA-2026:4064",
+      "ALSA-2025:15115",
+      "ALSA-2025:3082"
+    ],
+    "post_eol_cve_count": 50
+  },
+  "deduplicated_base_srpm_release_tag": "srpms-almalinux8-771e3223b490",
+  "known_limitations": [
+    "Built on AlmaLinux 8.10 (glibc 2.28). Migrating an existing PostgreSQL 12 PGDATA volume from Debian/Ubuntu (e.g. glibc 2.31 or 2.36) is blocked by default via the pre-start collation guard to prevent silent B-tree/UNIQUE index corruption; use logical pg_dumpall migration or follow the documented PostgreSQL 12 REINDEX INDEX CONCURRENTLY / REINDEX DATABASE + openels-stamp-pgdata procedure (PostgreSQL 12 does not track libc collation versions and does not support ALTER DATABASE ... REFRESH COLLATION VERSION; refresh ICU collations via ALTER COLLATION ... REFRESH VERSION if used).",
+    "Includes AlmaLinux 8 system OpenSSL 1.1.x (classical TLS 1.3 only; does not include NIST ML-KEM/ML-DSA post-quantum algorithms). Keep database traffic inside private networks or terminate public PQC-sensitive TLS behind an OpenSSL 3.5+ proxy.",
+    "Includes postgresql-contrib extensions (pg_stat_statements, pgcrypto, uuid-ossp, pg_trgm, hstore); third-party binary extensions such as PostGIS or pgvector are not bundled."
+  ],
+  "licensing": {
+    "primary_license": "PostgreSQL",
+    "entrypoint_upstream": "https://github.com/docker-library/postgres",
+    "entrypoint_commit": "5f4fd2610c1a678ef1bc7ec2962e39f32d895387",
+    "entrypoint_license": "MIT",
+    "written_offer_years": 3
+  },
+  "disclaimer": "Independent community build of PostgreSQL 12; not affiliated with or endorsed by the PostgreSQL Global Development Group (PGDG), AlmaLinux OS Foundation, or Red Hat, Inc."
+}

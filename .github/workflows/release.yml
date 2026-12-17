@@ -14,6 +14,7 @@ on:
           - nginx-1.24
           - redis-6.2
           - redis-7.0
+          - postgres-12
           - postgres-13
           - python-3.9
           - runtime-all
@@ -932,7 +933,11 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "amd64"
-            OPENELS_POSTGRES13_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_postgres_container.py
+            if [ "${SERIES}" = "12" ]; then
+              OPENELS_POSTGRES12_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_postgres12_container.py
+            else
+              OPENELS_POSTGRES13_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_postgres_container.py
+            fi
 
             uv run --project tools openels verify-source \
               --recipe "${RECIPE_PATH}" \
@@ -1217,7 +1222,11 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "arm64"
-            OPENELS_POSTGRES13_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_postgres_container.py
+            if [ "${SERIES}" = "12" ]; then
+              OPENELS_POSTGRES12_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_postgres12_container.py
+            else
+              OPENELS_POSTGRES13_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_postgres_container.py
+            fi
             trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
               --format json -o "arm64-reports/postgres-${SERIES}.arm64.trivy.json" "${LOCAL_TAG}"
           elif [ "${PRODUCT_TYPE}" = "python" ]; then
@@ -1782,7 +1791,11 @@ jobs:
             ensure_almalinux_base_srpm_release "bundle/artifacts/postgres-${SERIES}-srpms"
 
             printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
-            printf 'Includes GPG-verified AlmaLinux 9 Full-Life PostgreSQL %s source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Built on AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+            if [ "${SERIES}" = "12" ]; then
+              printf 'Includes GPG-verified AlmaLinux 8 Full-Life (`postgresql:12` module stream) PostgreSQL %s source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Built on AlmaLinux 8 OpenSSL 1.1.1k (classical TLS 1.3 only; does not include NIST ML-KEM/ML-DSA post-quantum algorithms).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+            else
+              printf 'Includes GPG-verified AlmaLinux 9 Full-Life PostgreSQL %s source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Built on AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+            fi
             FILES+=(
               "bundle/artifacts/postgres-${SERIES}.spdx.json"
               "bundle/artifacts/postgres-${SERIES}.openvex.json"

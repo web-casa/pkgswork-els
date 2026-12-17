@@ -41,6 +41,22 @@
       "repo_data_path": "api/v1/nginx/1.24.json"
     },
     {
+      "slug": "postgres-12",
+      "product_type": "postgres",
+      "series": "12",
+      "repository": "ghcr.io/web-casa/postgres-compat",
+      "immutable_tags": [
+        "12.22-13.module_el8.10.0-4399-a5f6e026-r1"
+      ],
+      "floating_tags": [
+        "12",
+        "12.22"
+      ],
+      "upstream_provider": "AlmaLinux 8 AppStream (postgresql:12 Full-Life)",
+      "detail_api": "/api/els/v1/postgres/12.json",
+      "repo_data_path": "api/v1/postgres/12.json"
+    },
+    {
       "slug": "postgres-13",
       "product_type": "postgres",
       "series": "13",
