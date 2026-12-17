@@ -1,0 +1,77 @@
+schema_version: 1
+product_type: redis
+series: "6.2"
+org: web-casa
+image_repo: redis-compat
+revision: 1
+architectures:
+  - linux/amd64
+  - linux/arm64
+variants:
+  - standard
+base_image:
+  repository: docker.io/library/almalinux
+  tag: 9-minimal
+  digest: sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e
+  el_major: 9
+  el_minor: "9.9"
+  glibc_version: "2.34"
+  openssl_series: "3.5"
+  gpg_key_url: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9
+  gpg_key_fingerprint: BF18AC2876178908D6E71267D36CB86CB86B3716
+upstream:
+  provider: AlmaLinux 9 AppStream (Full-Life)
+  maintenance_tier: tier1_enterprise_lts
+  maintenance_note: >-
+    Non-modular RHEL/AlmaLinux 9 Full-Life BSD-3-Clause Redis 6.2 RPM stream with
+    enterprise security backports through 2032-05-31 and system OpenSSL 3.5.x
+    (supports hybrid PQC X25519MLKEM768 when TLS is enabled; does not claim CNSA 2.0 compliance).
+  support_until: "2032-05"
+  source_name: redis
+  repo_ids:
+    - appstream
+  module_stream: null
+  package_evr: 0:6.2.24-2.el9_9
+  upstream_base_version: "6.2.24"
+  eol_baseline_evr: 0:6.2.7-1.el9
+  errata_feed_url: https://errata.almalinux.org/9/errata.full.json
+  oval_url: https://security.almalinux.org/oval/org.almalinux.alsa-9.xml
+  locked_rpms:
+    - name: redis
+      evr: 0:6.2.24-2.el9_9
+      arch: x86_64
+      repo_id: appstream
+      filename: redis-6.2.24-2.el9_9.x86_64.rpm
+      sha256: cccee6d84183c3fd60b001384935a7519f665a9bbe01bcb5ed4b1a70c68d0d61
+      srpm: redis-6.2.24-2.el9_9.src.rpm
+    - name: redis
+      evr: 0:6.2.24-2.el9_9
+      arch: aarch64
+      repo_id: appstream
+      filename: redis-6.2.24-2.el9_9.aarch64.rpm
+      sha256: 010186bf0943e3f879d11319f8db78d23b7a9207e45223445e8bfe6b0774a0e7
+      srpm: redis-6.2.24-2.el9_9.src.rpm
+  primary_srpm:
+    filename: redis-6.2.24-2.el9_9.src.rpm
+    repo_id: appstream
+    url: https://vault.almalinux.org/9.9/AppStream/Source/Packages/redis-6.2.24-2.el9_9.src.rpm
+    sha256: 730784d2f8c8551868cd83ebe09b8abc4e56f95348639e0fe909cc633cccb225
+  recent_alsas:
+    - ALSA-2026:112713
+    - ALSA-2026:64824
+    - ALSA-2026:23229
+    - ALSA-2025:20926
+    - ALSA-2025:19237
+    - ALSA-2025:7438
+    - ALSA-2025:0693
+  post_eol_cve_count: 14
+licensing:
+  primary_license: BSD-3-Clause
+  entrypoint_upstream: https://github.com/docker-library/redis
+  entrypoint_commit: 6a0352007d6aee0155b1c026203a873268707611
+  written_offer_years: 3
+tags:
+  immutable: 6.2.24-2.el9_9-r1
+  floating:
+    - "6.2"
+    - "6.2-el9"

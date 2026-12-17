@@ -1,6 +1,6 @@
 # OpenELS Legal, Licensing & Trademark Compliance Policy
 
-> Last updated: 2026-12-16  
+> Last updated: 2026-12-17  
 > Project repository: `https://github.com/web-casa/pkgswork-els` | Portal: `https://pkgs.work/els`  
 > **Single Source of Truth (SSoT)**: This document is the authoritative governance policy for OpenELS naming, trademarks, licensing, and source-code archival across all phases (superseding the earlier Phase 0 draft L1 naming text in the internal Phase 0/1 baseline document). For the active Phase 2–4 product matrix and upstream lifecycle roadmap, see [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_MULTI_ELS_PLAN.md).
 
@@ -8,7 +8,7 @@
 
 ## 1. Non-Affiliation Disclaimer
 
-OpenELS is an independent community open-source build project. It is **not affiliated with, sponsored by, or endorsed by** Oracle Corporation, Canonical Ltd., Debian Project, Red Hat Inc., AlmaLinux OS Foundation, PostgreSQL Global Development Group (PGDG), F5 Inc. / NGINX, Redis Ltd., Percona LLC, The PHP Group, or CloudLinux / TuxCare. All third-party product names and trademarks remain the property of their respective owners and are used strictly for descriptive compatibility reference.
+OpenELS is an independent community open-source build project. It is **not affiliated with, sponsored by, or endorsed by** Oracle Corporation, Canonical Ltd., Debian Project, Red Hat Inc., AlmaLinux OS Foundation, PostgreSQL Global Development Group (PGDG), Python Software Foundation (PSF), F5 Inc. / NGINX, Redis Ltd., Percona LLC, The PHP Group, or CloudLinux / TuxCare. All third-party product names and trademarks remain the property of their respective owners and are used strictly for descriptive compatibility reference.
 
 ---
 
@@ -54,8 +54,9 @@ OpenELS fulfills GPLv2 §2(a) and §3 obligations through three mandatory releas
      - MySQL Compat images: [`images/mysql/8.0/SOURCE-OFFER.txt`](../images/mysql/8.0/SOURCE-OFFER.txt)
      - OpenELS for PHP images: [`images/runtime-php/common/SOURCE-OFFER.txt`](../images/runtime-php/common/SOURCE-OFFER.txt)
      - Nginx Compat images: [`images/nginx/1.24/SOURCE-OFFER.txt`](../images/nginx/1.24/SOURCE-OFFER.txt)
-     - Redis Compat images: [`images/redis/7.0/SOURCE-OFFER.txt`](../images/redis/7.0/SOURCE-OFFER.txt)
+     - Redis Compat images: [`images/redis/6.2/SOURCE-OFFER.txt`](../images/redis/6.2/SOURCE-OFFER.txt), [`images/redis/7.0/SOURCE-OFFER.txt`](../images/redis/7.0/SOURCE-OFFER.txt)
      - PostgreSQL Compat images: [`images/postgres/13/SOURCE-OFFER.txt`](../images/postgres/13/SOURCE-OFFER.txt)
+     - Python Compat images: [`images/python/3.9/SOURCE-OFFER.txt`](../images/python/3.9/SOURCE-OFFER.txt)
 
 ---
 
@@ -70,15 +71,15 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 | **OpenELS for PHP 8.2** | `PHP-3.01` + `Zend` | `docker-library/php` (`MIT`) + `openels-guard.sh` (`Apache-2.0`) | `ghcr.io/web-casa/els-for-php` (PHP-3.01 Clauses 4 & 6; identical to 7.4/8.0/8.1) |
 | **Nginx 1.24** | `BSD-2-Clause` | `nginxinc/docker-nginx` (`BSD-2-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/nginx-compat` (no F5/NGINX endorsement or logo) |
 | **Redis 7.0** | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
+| **Redis 6.2** *(AlmaLinux 9 Full-Life)* | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (verified BSD-3-Clause `COPYING`; no Redis Ltd. endorsement) |
 | **PostgreSQL 13** | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
+| **Python 3.9** *(AlmaLinux 9 Full-Life, `standard` + `dev`)* | `PSF-2.0` | Direct `CMD ["python3"]` (no custom entrypoint; `LICENSE.PSF` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
 
 ### Planned Phase 3–4 Stacks
 
 | Planned Stack | Primary License | Entrypoint Upstream & License | Required Image Repo & Trademark Boundary |
 | --- | --- | --- | --- |
-| **Redis 6.2** *(AlmaLinux 9 Full-Life)* | `BSD-3-Clause` | `docker-library/redis` (`BSD-3-Clause`) + `openels-guard.sh` | `ghcr.io/web-casa/redis-compat` (pre-SSPL/RSALv2/AGPLv3 BSD-3 series only; no Redis Ltd. endorsement) |
 | **PostgreSQL 12** *(AlmaLinux 8)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
-| **Python 3.9** | `PSF-2.0` | `docker-library/python` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
 | **MySQL 5.7** *(Percona public source)* | `GPL-2.0-only` | `docker-library/mysql` (`GPL-2.0-only`, GPLv2 §2(a) modified header) + `openels-guard.sh` | `ghcr.io/web-casa/mysql-compat:5.7` (no Oracle/Percona endorsement or logo; full source + Boost 1.59 archive) |
 
 ### 5.1 Full-Image RPM Copyleft SRPM Archival Obligation (`almalinux_rpm`)

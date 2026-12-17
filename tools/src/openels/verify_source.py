@@ -24,11 +24,15 @@ from openels.models import (
     ALLOWED_UBUNTU_SOURCE_HOSTS,
     SAFE_TAG_RE,
     SHA256_HEX_RE,
+    AlmalinuxBaseImageSpec,
+    AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
     PostgresRecipe,
+    PythonRecipe,
     RedisRecipe,
     atomic_write_text,
+    is_almalinux_recipe,
     validate_strict_https_url,
 )
 from openels.rpm_utils import (
@@ -677,9 +681,12 @@ def _fetch_verified_rpm_primary_packages(
 
 def _prepare_almalinux_keyring(
     client: httpx.Client,
-    recipe: PostgresRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
     tmp_dir: Path,
 ) -> Path:
+    if not is_almalinux_recipe(recipe):
+        raise ValueError(f"_prepare_almalinux_keyring requires an AlmaLinux recipe, got {recipe.product_type!r}")
+    assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
     r_key = _request_with_safe_redirects(
         client, "GET", recipe.base_image.gpg_key_url, ALLOWED_ALMALINUX_REPO_HOSTS
     )
@@ -690,7 +697,7 @@ def _prepare_almalinux_keyring(
 
 
 def verify_almalinux_sources(
-    recipe: PostgresRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
     out_dir: Path | None = None,
     download: bool = False,
     require_gpg: bool = False,
@@ -701,6 +708,10 @@ def verify_almalinux_sources(
     Anchors all checksums to AlmaLinux's fingerprint-verified RPM-GPG-KEY -> repomd.xml.asc ->
     repomd.xml -> primary.xml.gz chain before trusting or archiving downloaded packages.
     """
+    if not is_almalinux_recipe(recipe):
+        raise ValueError(f"verify_almalinux_sources requires an AlmaLinux recipe, got {recipe.product_type!r}")
+    assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+    assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
     results: dict[str, str] = {}
     with httpx.Client(timeout=90.0, follow_redirects=False) as client:
         if not download:
@@ -867,7 +878,7 @@ def _build_deterministic_tar(src_files: list[tuple[str, Path]], out_tar: Path) -
 
 def archive_almalinux_copyleft_srpms(
     *,
-    recipe: PostgresRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
     image_copyleft_srpms: set[str],
     base_copyleft_srpms: set[str],
     out_dir: Path,
@@ -886,6 +897,9 @@ def archive_almalinux_copyleft_srpms(
       - Every single Copyleft SRPM in `image_copyleft_srpms` MUST resolve to a GPG-signed vault
         Source entry and verified SHA-256 (fail-closed if any SRPM is missing).
     """
+    if not is_almalinux_recipe(recipe):
+        raise ValueError(f"archive_almalinux_copyleft_srpms requires an AlmaLinux recipe, got {recipe.product_type!r}")
+    assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
     if not SAFE_TAG_RE.match(app_release_tag) or "/" in app_release_tag or ".." in app_release_tag:
         raise ValueError(f"Invalid app_release_tag (must match SAFE_TAG_RE): {app_release_tag!r}")
 

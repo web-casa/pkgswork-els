@@ -7,9 +7,12 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from openels.models import (
+    AlmalinuxBaseImageSpec,
+    AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
     PostgresRecipe,
+    PythonRecipe,
     RedisRecipe,
     RuntimePhpRecipe,
     atomic_write_text,
@@ -68,6 +71,8 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
     redis_env = _make_jinja_env(redis_tmpl_dir) if redis_tmpl_dir.is_dir() else None
     postgres_tmpl_dir = repo_root / "images" / "postgres" / "templates"
     postgres_env = _make_jinja_env(postgres_tmpl_dir) if postgres_tmpl_dir.is_dir() else None
+    python_tmpl_dir = repo_root / "images" / "python" / "templates"
+    python_env = _make_jinja_env(python_tmpl_dir) if python_tmpl_dir.is_dir() else None
 
     for recipe_path, recipe in load_all_recipes(repo_root):
         validate_repo_references(repo_root, recipe)
@@ -293,7 +298,10 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
         elif isinstance(recipe, RedisRecipe):
             if redis_env is None:
                 raise FileNotFoundError(f"Missing Redis Dockerfile template directory: {redis_tmpl_dir}")
-            tmpl = redis_env.get_template("Dockerfile.j2")
+            is_el = isinstance(recipe.base_image, AlmalinuxBaseImageSpec) and isinstance(
+                recipe.upstream, AlmalinuxRpmUpstreamSpec
+            )
+            tmpl = redis_env.get_template("Dockerfile.el.j2" if is_el else "Dockerfile.j2")
             dockerfile_content = tmpl.render(recipe=recipe)
             dockerfile_path = _assert_inside_repo(
                 repo_root, repo_root / "images" / "redis" / recipe.series / "Dockerfile"
@@ -302,41 +310,86 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
 
             slug = f"redis-{recipe.series}"
             repo_data_path = f"api/v1/redis/{recipe.series}.json"
-            api_payload = {
-                "schema_version": 1,
-                "slug": slug,
-                "product_type": recipe.product_type,
-                "series": recipe.series,
-                "recipe": rel_recipe,
-                "repository": recipe.full_image_repo(),
-                "architectures": recipe.architectures,
-                "tags": {
-                    "immutable": recipe.tags.immutable,
-                    "floating": recipe.tags.floating,
-                },
-                "base_image": recipe.base_image.model_dump(),
-                "upstream": {
-                    "provider": recipe.upstream.provider,
-                    "maintenance_note": recipe.upstream.maintenance_note,
-                    "lts_support_tier": recipe.upstream.lts_support_tier,
-                    "support_until": recipe.upstream.support_until,
-                    "source_name": recipe.upstream.source_name,
-                    "suite": recipe.upstream.suite,
-                    "component": recipe.upstream.component,
-                    "package_version": recipe.upstream.package_version,
-                    "upstream_base_version": recipe.upstream.upstream_base_version,
-                    "security_tracker_url": recipe.upstream.security_tracker_url,
-                    "recent_dlas": recipe.upstream.recent_dlas,
-                },
-                "known_limitations": [
-                    f"{recipe.upstream.provider} provides community {recipe.upstream.lts_support_tier} maintenance through {recipe.upstream.support_until}, monitored against debian-security-support; not equivalent to commercial vendor SLA. For a longer enterprise LTS horizon, consider AlmaLinux 9 Full-Life (2032-05) or Valkey."
-                ],
-                "licensing": recipe.licensing.model_dump(),
-                "disclaimer": (
-                    f"Independent community build of {recipe.licensing.primary_license} Redis {recipe.series}; "
-                    "not affiliated with or endorsed by Redis Ltd. or the Debian Project."
-                ),
-            }
+            if is_el:
+                assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+                assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
+                api_payload = {
+                    "schema_version": 1,
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "recipe": rel_recipe,
+                    "repository": recipe.full_image_repo(),
+                    "architectures": recipe.architectures,
+                    "tags": {
+                        "immutable": recipe.tags.immutable,
+                        "floating": recipe.tags.floating,
+                    },
+                    "base_image": recipe.base_image.model_dump(),
+                    "upstream": {
+                        "provider": recipe.upstream.provider,
+                        "maintenance_tier": recipe.upstream.maintenance_tier,
+                        "maintenance_note": recipe.upstream.maintenance_note,
+                        "support_until": recipe.upstream.support_until,
+                        "source_name": recipe.upstream.source_name,
+                        "repo_ids": recipe.upstream.repo_ids,
+                        "module_stream": recipe.upstream.module_stream,
+                        "package_evr": recipe.upstream.package_evr,
+                        "upstream_base_version": recipe.upstream.upstream_base_version,
+                        "eol_baseline_evr": recipe.upstream.eol_baseline_evr,
+                        "errata_feed_url": recipe.upstream.errata_feed_url,
+                        "oval_url": recipe.upstream.oval_url,
+                        "primary_srpm": recipe.upstream.primary_srpm.model_dump(),
+                        "recent_alsas": recipe.upstream.recent_alsas,
+                        "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                    },
+                    "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                    "known_limitations": [
+                        f"Built on AlmaLinux {recipe.base_image.el_minor} Full-Life RPM packaging ({recipe.upstream.package_evr}, BSD-3-Clause COPYING verified). Security updates follow RHEL/AlmaLinux {recipe.base_image.el_major} Full-Life through {recipe.upstream.support_until}.",
+                        f"Linked against system OpenSSL {recipe.base_image.openssl_series}.x supporting hybrid post-quantum TLS 1.3 key exchange (X25519MLKEM768) when TLS mode is enabled and peers negotiate it, mitigating harvest-now-decrypt-later (HNDL) risk; this does not constitute NSA CNSA 2.0 compliance.",
+                    ],
+                    "licensing": recipe.licensing.model_dump(),
+                    "disclaimer": (
+                        f"Independent community build of {recipe.licensing.primary_license} Redis {recipe.series}; "
+                        "not affiliated with or endorsed by Redis Ltd., AlmaLinux OS Foundation, or Red Hat, Inc."
+                    ),
+                }
+            else:
+                api_payload = {
+                    "schema_version": 1,
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "recipe": rel_recipe,
+                    "repository": recipe.full_image_repo(),
+                    "architectures": recipe.architectures,
+                    "tags": {
+                        "immutable": recipe.tags.immutable,
+                        "floating": recipe.tags.floating,
+                    },
+                    "base_image": recipe.base_image.model_dump(),
+                    "upstream": {
+                        "provider": recipe.upstream.provider,
+                        "maintenance_note": recipe.upstream.maintenance_note,
+                        "lts_support_tier": recipe.upstream.lts_support_tier,
+                        "support_until": recipe.upstream.support_until,
+                        "source_name": recipe.upstream.source_name,
+                        "suite": recipe.upstream.suite,
+                        "component": recipe.upstream.component,
+                        "package_version": recipe.upstream.package_version,
+                        "upstream_base_version": recipe.upstream.upstream_base_version,
+                        "security_tracker_url": recipe.upstream.security_tracker_url,
+                        "recent_dlas": recipe.upstream.recent_dlas,
+                    },
+                    "known_limitations": [
+                        f"{recipe.upstream.provider} provides community {recipe.upstream.lts_support_tier} maintenance through {recipe.upstream.support_until}, monitored against debian-security-support; not equivalent to commercial vendor SLA. For a longer enterprise LTS horizon, consider AlmaLinux 9 Full-Life (2032-05) or Valkey."
+                    ],
+                    "licensing": recipe.licensing.model_dump(),
+                    "disclaimer": (
+                        f"Independent community build of {recipe.licensing.primary_license} Redis {recipe.series}; "
+                        "not affiliated with or endorsed by Redis Ltd. or the Debian Project."
+                    ),
+                }
             api_path = _assert_inside_repo(repo_root, repo_root / repo_data_path)
             artifacts.append(RenderedArtifact(path=api_path, content=_json_dumps(api_payload)))
             catalog_entries.append(
@@ -422,6 +475,101 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     "floating_tags": recipe.tags.floating,
                     "upstream_provider": recipe.upstream.provider,
                     "detail_api": f"/api/els/v1/postgres/{recipe.series}.json",
+                    "repo_data_path": repo_data_path,
+                }
+            )
+
+        elif isinstance(recipe, PythonRecipe):
+            if python_env is None:
+                raise FileNotFoundError(
+                    f"Missing Python Dockerfile template directory: {python_tmpl_dir}"
+                )
+            tmpl = python_env.get_template("Dockerfile.j2")
+            variants_meta: list[dict[str, object]] = []
+            immutable_tags: list[str] = []
+            floating_tags: list[str] = []
+
+            for variant in recipe.variants:
+                imm_tag = recipe.immutable_tag(variant)
+                flt_tags = recipe.floating_tags(variant)
+                immutable_tags.append(imm_tag)
+                floating_tags.extend(flt_tags)
+
+                dockerfile_content = tmpl.render(
+                    recipe=recipe,
+                    variant=variant,
+                    immutable_tag=imm_tag,
+                    floating_tags=flt_tags,
+                )
+                dockerfile_path = _assert_inside_repo(
+                    repo_root,
+                    repo_root / "images" / "python" / recipe.series / variant / "Dockerfile",
+                )
+                artifacts.append(RenderedArtifact(path=dockerfile_path, content=dockerfile_content))
+                variants_meta.append(
+                    {
+                        "variant": variant,
+                        "immutable_tag": imm_tag,
+                        "floating_tag": flt_tags[0],
+                        "floating_tags": flt_tags,
+                        "dockerfile": f"images/python/{recipe.series}/{variant}/Dockerfile",
+                    }
+                )
+
+            slug = f"python-{recipe.series}"
+            repo_data_path = f"api/v1/python/{recipe.series}.json"
+            api_payload = {
+                "schema_version": 1,
+                "slug": slug,
+                "product_type": recipe.product_type,
+                "series": recipe.series,
+                "recipe": rel_recipe,
+                "repository": recipe.full_image_repo(),
+                "architectures": recipe.architectures,
+                "variants": variants_meta,
+                "base_image": recipe.base_image.model_dump(),
+                "upstream": {
+                    "provider": recipe.upstream.provider,
+                    "maintenance_tier": recipe.upstream.maintenance_tier,
+                    "maintenance_note": recipe.upstream.maintenance_note,
+                    "support_until": recipe.upstream.support_until,
+                    "source_name": recipe.upstream.source_name,
+                    "repo_ids": recipe.upstream.repo_ids,
+                    "module_stream": recipe.upstream.module_stream,
+                    "package_evr": recipe.upstream.package_evr,
+                    "upstream_base_version": recipe.upstream.upstream_base_version,
+                    "eol_baseline_evr": recipe.upstream.eol_baseline_evr,
+                    "errata_feed_url": recipe.upstream.errata_feed_url,
+                    "oval_url": recipe.upstream.oval_url,
+                    "primary_srpm": recipe.upstream.primary_srpm.model_dump(),
+                    "recent_alsas": recipe.upstream.recent_alsas,
+                    "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                },
+                "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                "known_limitations": [
+                    f"Built from AlmaLinux {recipe.base_image.el_minor} system Python {recipe.series} ({recipe.upstream.package_evr}); security backports follow RHEL/AlmaLinux {recipe.base_image.el_major} Full-Life through {recipe.upstream.support_until}. Third-party PyPI wheels compiled with manylinux/C extensions should be built with the `-dev` variant (includes python3-devel, gcc, make) and copied into the slim runtime stage.",
+                    f"Linked against system OpenSSL {recipe.base_image.openssl_series}.x (`ssl.OPENSSL_VERSION`) supporting hybrid post-quantum TLS 1.3 key exchange (X25519MLKEM768) when peers negotiate it, mitigating harvest-now-decrypt-later (HNDL) risk; this does not constitute NSA CNSA 2.0 compliance.",
+                    "Ships system-maintained `python3-pip` and `venv`; standard variant omits C compiler toolchains (`gcc`/`make`/`python3-devel`) to minimize runtime attack surface.",
+                ],
+                "licensing": recipe.licensing.model_dump(),
+                "disclaimer": (
+                    f"Independent community build of Python {recipe.series}; "
+                    "not affiliated with or endorsed by the Python Software Foundation (PSF), "
+                    "AlmaLinux OS Foundation, or Red Hat, Inc."
+                ),
+            }
+            api_path = _assert_inside_repo(repo_root, repo_root / repo_data_path)
+            artifacts.append(RenderedArtifact(path=api_path, content=_json_dumps(api_payload)))
+            catalog_entries.append(
+                {
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "repository": recipe.full_image_repo(),
+                    "immutable_tags": immutable_tags,
+                    "floating_tags": floating_tags,
+                    "upstream_provider": recipe.upstream.provider,
+                    "detail_api": f"/api/els/v1/python/{recipe.series}.json",
                     "repo_data_path": repo_data_path,
                 }
             )

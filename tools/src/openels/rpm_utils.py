@@ -12,7 +12,7 @@ RPM_EVR_RE = re.compile(r"^(?:(?P<epoch>\d+):)?(?P<version>[A-Za-z0-9._~^+]+)-(?
 RPM_MODULE_REL_RE = re.compile(r"\.module_el\d")
 ALSA_ID_RE = re.compile(r"\bALSA-\d{4}:\d+\b")
 CVE_ID_EXTRACT_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$")
-DEFAULT_MAX_DECOMPRESSED_BYTES = 128 * 1024 * 1024
+DEFAULT_MAX_DECOMPRESSED_BYTES = 384 * 1024 * 1024
 
 # Copyleft license family tokens in SPDX 2.x/3.x and legacy Fedora RPM short-names.
 # Evaluated after stripping trailing 'WITH <exception>' / 'with exceptions'.
@@ -144,6 +144,18 @@ def format_el_immutable_tag(evr: str, revision: int) -> str:
     base = f"{version}-{release}" if epoch == 0 else f"{epoch}.{version}-{release}"
     sanitized = re.sub(r"[^A-Za-z0-9._-]", "-", base)
     return f"{sanitized}-r{revision}"
+
+
+def format_el_variant_immutable_tag(evr: str, variant: str, revision: int) -> str:
+    """Format an OCI immutable tag for a multi-variant AlmaLinux stack (e.g. Python standard/dev)."""
+    if revision < 1:
+        raise ValueError(f"revision must be >= 1, got {revision}")
+    if variant == "standard":
+        return format_el_immutable_tag(evr, revision)
+    epoch, version, release = split_rpm_evr(evr)
+    base = f"{version}-{release}" if epoch == 0 else f"{epoch}.{version}-{release}"
+    sanitized = re.sub(r"[^A-Za-z0-9._-]", "-", base)
+    return f"{sanitized}-{variant}-r{revision}"
 
 
 def _is_rpm_alnum(ch: str) -> bool:

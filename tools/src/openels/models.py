@@ -959,8 +959,8 @@ class RedisRecipe(StrictModel):
     revision: int = Field(..., ge=1)
     architectures: list[Literal["linux/amd64", "linux/arm64"]] = Field(..., min_length=1)
     variants: list[Literal["standard"]] = Field(..., min_length=1)
-    base_image: BaseImageSpec
-    upstream: DebianAptUpstreamSpec
+    base_image: Union[BaseImageSpec, AlmalinuxBaseImageSpec]
+    upstream: Union[DebianAptUpstreamSpec, AlmalinuxRpmUpstreamSpec]
     licensing: RedisLicensingSpec
     tags: MysqlTagsSpec
 
@@ -968,7 +968,7 @@ class RedisRecipe(StrictModel):
     @classmethod
     def validate_series(cls, v: str) -> str:
         if not SERIES_RE.match(v):
-            raise ValueError(f"series must match MAJOR.MINOR (e.g. '7.0'), got: {v!r}")
+            raise ValueError(f"series must match MAJOR.MINOR (e.g. '7.0' or '6.2'), got: {v!r}")
         return v
 
     @field_validator("org", "image_repo")
@@ -994,27 +994,58 @@ class RedisRecipe(StrictModel):
 
     @model_validator(mode="after")
     def validate_redis_invariants(self) -> RedisRecipe:
-        if self.base_image.repository != "docker.io/library/debian":
-            raise ValueError(
-                f"RedisRecipe (Stage 2A) requires Debian base image, got: {self.base_image.repository!r}"
-            )
-        expected_codename = DEBIAN_TAG_TO_CODENAME.get(self.base_image.tag)
-        if expected_codename and not self.upstream.suite.startswith(f"{expected_codename}-"):
-            raise ValueError(
-                f"base_image.tag {self.base_image.tag!r} maps to Debian {expected_codename!r}, "
-                f"which conflicts with upstream.suite {self.upstream.suite!r}"
-            )
-        if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
-            raise ValueError(
-                f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
-                f"must belong to series {self.series!r}"
-            )
-        pkg_up = extract_deb_upstream_version(self.upstream.package_version)
-        if not pkg_up.startswith(f"{self.series}."):
-            raise ValueError(
-                f"upstream.package_version ({self.upstream.package_version!r}) upstream segment "
-                f"{pkg_up!r} must belong to series {self.series!r}"
-            )
+        if isinstance(self.base_image, AlmalinuxBaseImageSpec):
+            if not isinstance(self.upstream, AlmalinuxRpmUpstreamSpec):
+                raise ValueError(
+                    "AlmaLinux-backed RedisRecipe requires AlmalinuxRpmUpstreamSpec upstream"
+                )
+            if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                    f"must belong to series {self.series!r}"
+                )
+            required_arches = [OCI_PLATFORM_TO_RPM_ARCH[a] for a in self.architectures]
+            by_pair = {(r.name, r.arch): r for r in self.upstream.locked_rpms}
+            for arch in required_arches:
+                ref = by_pair.get(("redis", arch))
+                if ref is None:
+                    raise ValueError(
+                        f"AlmaLinux RedisRecipe locked_rpms missing required package ('redis', {arch!r})"
+                    )
+                if ref.evr != self.upstream.package_evr:
+                    raise ValueError(
+                        f"locked_rpms {ref.filename!r} EVR {ref.evr!r} != package_evr {self.upstream.package_evr!r}"
+                    )
+                if ref.srpm != self.upstream.primary_srpm.filename:
+                    raise ValueError(
+                        f"locked_rpms {ref.filename!r} srpm {ref.srpm!r} != primary_srpm {self.upstream.primary_srpm.filename!r}"
+                    )
+        else:
+            if not isinstance(self.upstream, DebianAptUpstreamSpec):
+                raise ValueError(
+                    "Debian-backed RedisRecipe requires DebianAptUpstreamSpec upstream"
+                )
+            if self.base_image.repository != "docker.io/library/debian":
+                raise ValueError(
+                    f"Debian RedisRecipe requires Debian base image, got: {self.base_image.repository!r}"
+                )
+            expected_codename = DEBIAN_TAG_TO_CODENAME.get(self.base_image.tag)
+            if expected_codename and not self.upstream.suite.startswith(f"{expected_codename}-"):
+                raise ValueError(
+                    f"base_image.tag {self.base_image.tag!r} maps to Debian {expected_codename!r}, "
+                    f"which conflicts with upstream.suite {self.upstream.suite!r}"
+                )
+            if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                    f"must belong to series {self.series!r}"
+                )
+            pkg_up = extract_deb_upstream_version(self.upstream.package_version)
+            if not pkg_up.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.package_version ({self.upstream.package_version!r}) upstream segment "
+                    f"{pkg_up!r} must belong to series {self.series!r}"
+                )
         expected_suffix = f"-r{self.revision}"
         if not self.tags.immutable.endswith(expected_suffix):
             raise ValueError(
@@ -1024,6 +1055,15 @@ class RedisRecipe(StrictModel):
 
     def full_image_repo(self) -> str:
         return f"ghcr.io/{self.org}/{self.image_repo}"
+
+    def is_almalinux(self) -> bool:
+        return isinstance(self.base_image, AlmalinuxBaseImageSpec)
+
+    def base_srpm_release_tag(self) -> str:
+        if not isinstance(self.base_image, AlmalinuxBaseImageSpec):
+            raise ValueError("base_srpm_release_tag() is only defined for AlmaLinux-backed Redis recipes")
+        short_digest = self.base_image.digest.removeprefix("sha256:")[:12]
+        return f"srpms-almalinux{self.base_image.el_major}-{short_digest}"
 
 
 class AlmalinuxBaseImageSpec(StrictModel):
@@ -1414,11 +1454,131 @@ class PostgresRecipe(StrictModel):
         return f"srpms-almalinux{self.base_image.el_major}-{short_digest}"
 
 
+class PythonLicensingSpec(StrictModel):
+    primary_license: Literal["PSF-2.0"]
+    written_offer_years: int = Field(..., ge=3)
+
+
+class PythonRecipe(StrictModel):
+    schema_version: Literal[1]
+    product_type: Literal["python"]
+    series: str
+    org: str
+    image_repo: str
+    revision: int = Field(..., ge=1)
+    architectures: list[Literal["linux/amd64", "linux/arm64"]] = Field(..., min_length=1)
+    variants: list[Literal["standard", "dev"]] = Field(..., min_length=1)
+    base_image: AlmalinuxBaseImageSpec
+    upstream: AlmalinuxRpmUpstreamSpec
+    licensing: PythonLicensingSpec
+    tags: dict[Literal["standard", "dev"], MysqlTagsSpec]
+
+    @field_validator("series")
+    @classmethod
+    def validate_series(cls, v: str) -> str:
+        if not SERIES_RE.match(v):
+            raise ValueError(f"Python series must match MAJOR.MINOR (e.g. '3.9'), got: {v!r}")
+        return v
+
+    @field_validator("org", "image_repo")
+    @classmethod
+    def validate_repo(cls, v: str) -> str:
+        if not SAFE_REPO_RE.match(v):
+            raise ValueError(f"Invalid org/image_repo name: {v!r}")
+        return v
+
+    @field_validator("architectures")
+    @classmethod
+    def validate_unique_arches(
+        cls, v: list[Literal["linux/amd64", "linux/arm64"]]
+    ) -> list[Literal["linux/amd64", "linux/arm64"]]:
+        _validate_unique_list(list(v), "architectures")
+        return v
+
+    @field_validator("variants")
+    @classmethod
+    def validate_unique_variants(
+        cls, v: list[Literal["standard", "dev"]]
+    ) -> list[Literal["standard", "dev"]]:
+        _validate_unique_list(list(v), "variants")
+        return v
+
+    @model_validator(mode="after")
+    def validate_python_invariants(self) -> PythonRecipe:
+        if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+            raise ValueError(
+                f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                f"must belong to Python series {self.series!r}"
+            )
+        if set(self.tags.keys()) != set(self.variants):
+            raise ValueError(
+                f"PythonRecipe tags keys {sorted(self.tags.keys())!r} must exactly match variants {sorted(self.variants)!r}"
+            )
+        expected_suffix = f"-r{self.revision}"
+        seen_tags: set[str] = set()
+        for variant in self.variants:
+            tspec = self.tags[variant]
+            if not tspec.immutable.endswith(expected_suffix):
+                raise ValueError(
+                    f"tags.{variant}.immutable ({tspec.immutable!r}) must end with {expected_suffix!r}"
+                )
+            for tag in [tspec.immutable, *tspec.floating]:
+                if tag in seen_tags:
+                    raise ValueError(f"Duplicate OCI tag across PythonRecipe variants: {tag!r}")
+                seen_tags.add(tag)
+
+        required_pkgs = ["python3", "python3-libs"]
+        if "dev" in self.variants:
+            required_pkgs.append("python3-devel")
+        required_arches = [OCI_PLATFORM_TO_RPM_ARCH[a] for a in self.architectures]
+        by_pair = {(r.name, r.arch): r for r in self.upstream.locked_rpms}
+        for arch in required_arches:
+            for pkg in required_pkgs:
+                ref = by_pair.get((pkg, arch))
+                if ref is None:
+                    raise ValueError(
+                        f"PythonRecipe locked_rpms missing required package ({pkg!r}, {arch!r})"
+                    )
+                if ref.evr != self.upstream.package_evr:
+                    raise ValueError(
+                        f"locked_rpms {ref.filename!r} EVR {ref.evr!r} != package_evr {self.upstream.package_evr!r}"
+                    )
+                if ref.srpm != self.upstream.primary_srpm.filename:
+                    raise ValueError(
+                        f"locked_rpms {ref.filename!r} srpm {ref.srpm!r} != primary_srpm {self.upstream.primary_srpm.filename!r}"
+                    )
+        return self
+
+    def full_image_repo(self) -> str:
+        return f"ghcr.io/{self.org}/{self.image_repo}"
+
+    def base_srpm_release_tag(self) -> str:
+        short_digest = self.base_image.digest.removeprefix("sha256:")[:12]
+        return f"srpms-almalinux{self.base_image.el_major}-{short_digest}"
+
+    def immutable_tag(self, variant: str) -> str:
+        return self.tags[variant].immutable  # type: ignore[index]
+
+    def floating_tags(self, variant: str) -> list[str]:
+        return list(self.tags[variant].floating)  # type: ignore[index]
+
+
 Recipe = Annotated[
-    Union[MysqlRecipe, RuntimePhpRecipe, NginxRecipe, RedisRecipe, PostgresRecipe],
+    Union[MysqlRecipe, RuntimePhpRecipe, NginxRecipe, RedisRecipe, PostgresRecipe, PythonRecipe],
     Field(discriminator="product_type"),
 ]
 RECIPE_ADAPTER: TypeAdapter[Recipe] = TypeAdapter(Recipe)
+
+
+def is_almalinux_recipe(recipe: Recipe) -> bool:
+    """Return True if the recipe uses an AlmaLinux base image and RPM upstream lock."""
+    return isinstance(recipe.base_image, AlmalinuxBaseImageSpec) and isinstance(
+        recipe.upstream, AlmalinuxRpmUpstreamSpec
+    )
+
+
+# Resolve forward references for RedisRecipe Union[BaseImageSpec, AlmalinuxBaseImageSpec]
+RedisRecipe.model_rebuild()
 
 
 def _sha256_file_local(path: Path) -> str:
@@ -1497,6 +1657,35 @@ def validate_repo_references(repo_root: Path, recipe: Recipe) -> None:
         if recipe.licensing.primary_license not in offer_text:
             raise ValueError(
                 f"{offer_file} must reference primary license {recipe.licensing.primary_license!r}"
+            )
+        if recipe.is_almalinux():
+            for doc in (
+                resolved_root / "images" / "common" / "LICENSE-APACHE-2.0",
+                redis_dir / "docker-entrypoint.sh",
+                redis_dir / "DOCKER-REDIS-LICENSE",
+            ):
+                if not doc.is_file() or doc.stat().st_size == 0:
+                    raise FileNotFoundError(f"Missing or empty EL Redis artifact/legal document: {doc}")
+    if isinstance(recipe, PythonRecipe):
+        py_dir = (resolved_root / "images" / "python" / recipe.series).resolve()
+        required_docs = (
+            resolved_root / "images" / "common" / "LICENSE-APACHE-2.0",
+            py_dir / "SOURCE-OFFER.txt",
+            py_dir / "LICENSE.PSF",
+        )
+        for doc in required_docs:
+            if not doc.is_file() or doc.stat().st_size == 0:
+                raise FileNotFoundError(f"Missing or empty Python artifact/legal document: {doc}")
+        offer_text = (py_dir / "SOURCE-OFFER.txt").read_text(encoding="utf-8")
+        if f"{recipe.licensing.written_offer_years}-Year Written Offer" not in offer_text:
+            raise ValueError(
+                f"{py_dir / 'SOURCE-OFFER.txt'} must document the "
+                f"{recipe.licensing.written_offer_years}-Year Written Offer"
+            )
+        if recipe.licensing.primary_license not in offer_text:
+            raise ValueError(
+                f"{py_dir / 'SOURCE-OFFER.txt'} must reference primary license "
+                f"{recipe.licensing.primary_license!r}"
             )
     if isinstance(recipe, RuntimePhpRecipe):
         patches_root = (resolved_root / "images" / "runtime-php" / "common" / "patches").resolve()

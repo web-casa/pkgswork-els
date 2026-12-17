@@ -12,8 +12,10 @@ on:
           - all
           - mysql-8.0
           - nginx-1.24
+          - redis-6.2
           - redis-7.0
           - postgres-13
+          - python-3.9
           - runtime-all
           - runtime-7.4
           - runtime-8.0
@@ -96,7 +98,7 @@ jobs:
           uv run --project tools python - <<'PY'
           import json, os, subprocess
           from pathlib import Path
-          from openels.models import MysqlRecipe, NginxRecipe, PostgresRecipe, RedisRecipe, RuntimePhpRecipe, load_all_recipes
+          from openels.models import MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RuntimePhpRecipe, is_almalinux_recipe, load_all_recipes
 
           stack = os.environ["INPUT_STACK"]
           skip_existing = os.environ.get("SKIP_EXISTING", "true").lower() == "true"
@@ -262,7 +264,7 @@ jobs:
                       "variants_csv": "standard",
                       "release_tag": f"redis-{imm}",
                       "release_title": f"OpenELS Redis {recipe.series} Compat (BSD-3) {imm}",
-                      "base_srpm_release_tag": "",
+                      "base_srpm_release_tag": recipe.base_srpm_release_tag() if is_almalinux_recipe(recipe) else "",
                       "immutable_map_json": json.dumps({"standard": imm}),
                       "floating_map_json": json.dumps({"standard": recipe.tags.floating}),
                   })
@@ -305,6 +307,54 @@ jobs:
                       "immutable_map_json": json.dumps({"standard": imm}),
                       "floating_map_json": json.dumps({"standard": recipe.tags.floating}),
                   })
+
+              elif isinstance(recipe, PythonRecipe):
+                  series_id = f"python-{recipe.series}"
+                  if stack not in ("all", series_id):
+                      continue
+                  matched_any_recipe = True
+                  repo = recipe.full_image_repo()
+                  rel_tag = f"python-{recipe.immutable_tag('standard')}"
+                  active_variants = []
+                  imm_map = {}
+                  flt_map = {}
+                  for variant in recipe.variants:
+                      imm = recipe.immutable_tag(variant)
+                      flts = recipe.floating_tags(variant)
+                      if tag_exists_fail_closed(repo, imm):
+                          if skip_existing:
+                              assert_release_published_before_skip(rel_tag, repo, imm)
+                              print(f"SKIP existing published immutable tag: {repo}:{imm} (Release {rel_tag})")
+                              continue
+                          raise SystemExit(f"ERROR: Immutable tag {repo}:{imm} already exists! Bump revision.")
+                      active_variants.append(variant)
+                      imm_map[variant] = imm
+                      flt_map[variant] = flts
+                      for arch, platform, runner in arch_runners:
+                          build_include.append({
+                              "series_id": series_id,
+                              "target": f"{series_id}-{variant}",
+                              "repo": repo,
+                              "arch": arch,
+                              "platform": platform,
+                              "runner": runner,
+                              "context": "images",
+                              "dockerfile": f"images/python/{recipe.series}/{variant}/Dockerfile",
+                          })
+                  if active_variants:
+                      series_include.append({
+                          "series_id": series_id,
+                          "product_type": "python",
+                          "series": recipe.series,
+                          "recipe_path": rel_recipe,
+                          "repo": repo,
+                          "variants_csv": ",".join(active_variants),
+                          "release_tag": rel_tag,
+                          "release_title": f"OpenELS Python {recipe.series} Compat ({rel_tag})",
+                          "base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                          "immutable_map_json": json.dumps(imm_map),
+                          "floating_map_json": json.dumps(flt_map),
+                      })
 
               elif isinstance(recipe, RuntimePhpRecipe):
                   series_id = f"runtime-{recipe.series}"
@@ -381,6 +431,7 @@ jobs:
             nginx-*) WATCH_TARGET="nginx" ;;
             redis-*) WATCH_TARGET="redis" ;;
             postgres-*) WATCH_TARGET="postgres" ;;
+            python-*) WATCH_TARGET="python" ;;
             runtime-*) WATCH_TARGET="runtime-php" ;;
             *)
               echo "ERROR: Unsupported stack input for watch target mapping: ${STACK_INPUT}" >&2
@@ -629,8 +680,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install Debian archive keyring for GPG source verification (Redis)
-        if: matrix.product_type == 'redis'
+      - name: Install Debian archive keyring for GPG source verification (Debian Redis)
+        if: matrix.product_type == 'redis' && matrix.base_srpm_release_tag == ''
         run: |
           set -eux
           sudo apt-get update
@@ -638,7 +689,7 @@ jobs:
           test -f /usr/share/keyrings/debian-archive-keyring.gpg
 
       - name: Fetch existing deduplicated AlmaLinux base SRPM index (fail-closed read-only)
-        if: matrix.product_type == 'postgres'
+        if: matrix.base_srpm_release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE_SRPM_TAG: ${{ matrix.base_srpm_release_tag }}
@@ -704,6 +755,7 @@ jobs:
           RECIPE_PATH: ${{ matrix.recipe_path }}
           REPO: ${{ matrix.repo }}
           REL_TAG: ${{ matrix.release_tag }}
+          BASE_SRPM_TAG: ${{ matrix.base_srpm_release_tag }}
           VARIANTS_CSV: ${{ matrix.variants_csv }}
           IMMUTABLE_MAP_JSON: ${{ matrix.immutable_map_json }}
         run: |
@@ -799,33 +851,80 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "amd64"
-            OPENELS_REDIS70_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis_container.py
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              OPENELS_REDIS62_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis62_container.py
 
-            uv run --project tools openels verify-source \
-              --recipe "${RECIPE_PATH}" \
-              --out-dir "bundle/artifacts/redis-${SERIES}-sources" \
-              --download \
-              --require-gpg
+              uv run --project tools openels verify-source \
+                --recipe "${RECIPE_PATH}" \
+                --out-dir "bundle/artifacts/redis-${SERIES}-sources" \
+                --download \
+                --download-rpms \
+                --require-gpg
 
-            trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
-              --format json -o "bundle/artifacts/redis-${SERIES}.trivy.json" "${LOCAL_TAG}"
-            syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/redis-${SERIES}.syft.spdx.json"
-            uv run --project tools openels sbom-vex \
-              --recipe "${RECIPE_PATH}" \
-              --image-ref "${REPO}:${IMM}" \
-              --image-digest "${DIG}" \
-              --syft-spdx "bundle/artifacts/redis-${SERIES}.syft.spdx.json" \
-              --watch-report bundle/watch-snapshot.json \
-              --out-spdx "bundle/artifacts/redis-${SERIES}.spdx.json" \
-              --out-vex "bundle/artifacts/redis-${SERIES}.openvex.json"
-            uv run --project tools openels gpl-manifest \
-              --repo-root . \
-              --recipe "${RECIPE_PATH}" \
-              --image-ref "${REPO}:${IMM}" \
-              --image-digest "${DIG}" \
-              --image-local-tag "${LOCAL_TAG}" \
-              --primary-sha256sums "bundle/artifacts/redis-${SERIES}-sources/SHA256SUMS" \
-              --out "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
+              BASE_IMAGE_REF="$(uv run --project tools python -c "from pathlib import Path; from openels.models import load_recipe; r=load_recipe(Path('${RECIPE_PATH}')); print(f'{r.base_image.repository}:{r.base_image.tag}@{r.base_image.digest}')")"
+              docker_pull_retry "${BASE_IMAGE_REF}"
+
+              ARCH_ARGS=(
+                --recipe "${RECIPE_PATH}"
+                --image-local-tag "${LOCAL_TAG}"
+                --app-release-tag "${REL_TAG}"
+                --out-dir "bundle/artifacts/redis-${SERIES}-srpms"
+              )
+              if [ -f bundle/existing-base-srpm-index.json ]; then
+                ARCH_ARGS+=(--existing-base-index bundle/existing-base-srpm-index.json)
+              fi
+              uv run --project tools openels archive-srpms "${ARCH_ARGS[@]}"
+
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "bundle/artifacts/redis-${SERIES}.trivy.json" "${LOCAL_TAG}"
+              syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/redis-${SERIES}.syft.spdx.json"
+              uv run --project tools openels sbom-vex \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --syft-spdx "bundle/artifacts/redis-${SERIES}.syft.spdx.json" \
+                --watch-report bundle/watch-snapshot.json \
+                --out-spdx "bundle/artifacts/redis-${SERIES}.spdx.json" \
+                --out-vex "bundle/artifacts/redis-${SERIES}.openvex.json"
+              uv run --project tools openels gpl-manifest \
+                --repo-root . \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --image-local-tag "${LOCAL_TAG}" \
+                --primary-sha256sums "bundle/artifacts/redis-${SERIES}-sources/SHA256SUMS" \
+                --srpm-archive-index "bundle/artifacts/redis-${SERIES}-srpms/srpm-archive-index.json" \
+                --require-complete-archive \
+                --out "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
+            else
+              OPENELS_REDIS70_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis_container.py
+
+              uv run --project tools openels verify-source \
+                --recipe "${RECIPE_PATH}" \
+                --out-dir "bundle/artifacts/redis-${SERIES}-sources" \
+                --download \
+                --require-gpg
+
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "bundle/artifacts/redis-${SERIES}.trivy.json" "${LOCAL_TAG}"
+              syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/redis-${SERIES}.syft.spdx.json"
+              uv run --project tools openels sbom-vex \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --syft-spdx "bundle/artifacts/redis-${SERIES}.syft.spdx.json" \
+                --watch-report bundle/watch-snapshot.json \
+                --out-spdx "bundle/artifacts/redis-${SERIES}.spdx.json" \
+                --out-vex "bundle/artifacts/redis-${SERIES}.openvex.json"
+              uv run --project tools openels gpl-manifest \
+                --repo-root . \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --image-local-tag "${LOCAL_TAG}" \
+                --primary-sha256sums "bundle/artifacts/redis-${SERIES}-sources/SHA256SUMS" \
+                --out "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
+            fi
           elif [ "${PRODUCT_TYPE}" = "postgres" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
@@ -877,6 +976,75 @@ jobs:
               --srpm-archive-index "bundle/artifacts/postgres-${SERIES}-srpms/srpm-archive-index.json" \
               --require-complete-archive \
               --out "bundle/artifacts/postgres-${SERIES}.gpl-source-manifest.json"
+          elif [ "${PRODUCT_TYPE}" = "python" ]; then
+            IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
+            ARCH_ARGS=(
+              --recipe "${RECIPE_PATH}"
+              --app-release-tag "${REL_TAG}"
+              --out-dir "bundle/artifacts/python-${SERIES}-srpms"
+            )
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              LTAG="openels-candidate/python-compat:${SERIES}-${V}"
+              docker_pull_retry "${REPO}@${DIG}"
+              docker tag "${REPO}@${DIG}" "${LTAG}"
+              test "$(docker inspect -f '{{.Architecture}}' "${LTAG}")" = "amd64"
+              ARCH_ARGS+=(--image-local-tag "${LTAG}")
+              if [ "${V}" = "standard" ]; then
+                export OPENELS_PYTHON39_STANDARD_IMAGE="${LTAG}"
+              elif [ "${V}" = "dev" ]; then
+                export OPENELS_PYTHON39_DEV_IMAGE="${LTAG}"
+              fi
+            done
+            uv run --project tools pytest -v -m container tests/test_python39_container.py
+
+            uv run --project tools openels verify-source \
+              --recipe "${RECIPE_PATH}" \
+              --out-dir "bundle/artifacts/python-${SERIES}-sources" \
+              --download \
+              --download-rpms \
+              --require-gpg
+
+            BASE_IMAGE_REF="$(uv run --project tools python -c "from pathlib import Path; from openels.models import load_recipe; r=load_recipe(Path('${RECIPE_PATH}')); print(f'{r.base_image.repository}:{r.base_image.tag}@{r.base_image.digest}')")"
+            docker_pull_retry "${BASE_IMAGE_REF}"
+
+            if [ -f bundle/existing-base-srpm-index.json ]; then
+              ARCH_ARGS+=(--existing-base-index bundle/existing-base-srpm-index.json)
+            fi
+            uv run --project tools openels archive-srpms "${ARCH_ARGS[@]}"
+
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r --arg v "$V" '.[$v]')"
+              LTAG="openels-candidate/python-compat:${SERIES}-${V}"
+              if [ "${V}" = "standard" ]; then
+                ART_PFX="python-${SERIES}"
+              else
+                ART_PFX="python-${SERIES}-${V}"
+              fi
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "bundle/artifacts/${ART_PFX}.trivy.json" "${LTAG}"
+              syft "docker:${LTAG}" -o "spdx-json=bundle/artifacts/${ART_PFX}.syft.spdx.json"
+              uv run --project tools openels sbom-vex \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --variant "${V}" \
+                --syft-spdx "bundle/artifacts/${ART_PFX}.syft.spdx.json" \
+                --watch-report bundle/watch-snapshot.json \
+                --out-spdx "bundle/artifacts/${ART_PFX}.spdx.json" \
+                --out-vex "bundle/artifacts/${ART_PFX}.openvex.json"
+              uv run --project tools openels gpl-manifest \
+                --repo-root . \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --image-local-tag "${LTAG}" \
+                --primary-sha256sums "bundle/artifacts/python-${SERIES}-sources/SHA256SUMS" \
+                --srpm-archive-index "bundle/artifacts/python-${SERIES}-srpms/srpm-archive-index.json" \
+                --require-complete-archive \
+                --out "bundle/artifacts/${ART_PFX}.gpl-source-manifest.json"
+            done
           else
             KEY="${SERIES/./_}"
             IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
@@ -996,6 +1164,7 @@ jobs:
           PRODUCT_TYPE: ${{ matrix.product_type }}
           SERIES: ${{ matrix.series }}
           REPO: ${{ matrix.repo }}
+          BASE_SRPM_TAG: ${{ matrix.base_srpm_release_tag }}
           VARIANTS_CSV: ${{ matrix.variants_csv }}
         run: |
           set -eux
@@ -1035,7 +1204,11 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "arm64"
-            OPENELS_REDIS70_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis_container.py
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              OPENELS_REDIS62_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis62_container.py
+            else
+              OPENELS_REDIS70_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis_container.py
+            fi
             trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
               --format json -o "arm64-reports/redis-${SERIES}.arm64.trivy.json" "${LOCAL_TAG}"
           elif [ "${PRODUCT_TYPE}" = "postgres" ]; then
@@ -1047,6 +1220,31 @@ jobs:
             OPENELS_POSTGRES13_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_postgres_container.py
             trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
               --format json -o "arm64-reports/postgres-${SERIES}.arm64.trivy.json" "${LOCAL_TAG}"
+          elif [ "${PRODUCT_TYPE}" = "python" ]; then
+            IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              LTAG="openels-arm64/python-compat:${SERIES}-${V}"
+              docker_pull_retry "${REPO}@${DIG}"
+              docker tag "${REPO}@${DIG}" "${LTAG}"
+              test "$(docker inspect -f '{{.Architecture}}' "${LTAG}")" = "arm64"
+              if [ "${V}" = "standard" ]; then
+                export OPENELS_PYTHON39_STANDARD_IMAGE="${LTAG}"
+              elif [ "${V}" = "dev" ]; then
+                export OPENELS_PYTHON39_DEV_IMAGE="${LTAG}"
+              fi
+            done
+            uv run --project tools pytest -v -m container tests/test_python39_container.py
+            for V in "${VARIANTS[@]}"; do
+              LTAG="openels-arm64/python-compat:${SERIES}-${V}"
+              if [ "${V}" = "standard" ]; then
+                ART_PFX="python-${SERIES}"
+              else
+                ART_PFX="python-${SERIES}-${V}"
+              fi
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "arm64-reports/${ART_PFX}.arm64.trivy.json" "${LTAG}"
+            done
           else
             KEY="${SERIES/./_}"
             IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
@@ -1147,7 +1345,7 @@ jobs:
           IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
           for V in "${VARIANTS[@]}"; do
             case "${V}" in
-              standard|cli|fpm|apache) ;;
+              standard|dev|cli|fpm|apache) ;;
               *)
                 echo "ERROR: Variant '${V}' has no configured SLSA/SBOM attestation step; refusing unattested release!" >&2
                 exit 1
@@ -1161,6 +1359,9 @@ jobs:
             if [ "${V}" = "standard" ]; then
               SPDX_FILE="bundle/artifacts/${PRODUCT_TYPE}-${SERIES}.spdx.json"
               GPL_FILE="bundle/artifacts/${PRODUCT_TYPE}-${SERIES}.gpl-source-manifest.json"
+            elif [ "${V}" = "dev" ]; then
+              SPDX_FILE="bundle/artifacts/${PRODUCT_TYPE}-${SERIES}-dev.spdx.json"
+              GPL_FILE="bundle/artifacts/${PRODUCT_TYPE}-${SERIES}-dev.gpl-source-manifest.json"
             else
               SPDX_FILE="bundle/artifacts/runtime-${SERIES}-${V}.spdx.json"
               GPL_FILE="bundle/artifacts/runtime-${SERIES}-${V}.gpl-source-manifest.json"
@@ -1219,6 +1420,23 @@ jobs:
           subject-name: ${{ matrix.repo }}
           subject-digest: ${{ steps.meta.outputs.standard_digest }}
           sbom-path: bundle/artifacts/${{ matrix.product_type }}-${{ matrix.series }}.spdx.json
+          push-to-registry: true
+
+      - name: Attest SLSA Build Provenance (dev)
+        if: steps.meta.outputs.dev_digest != ''
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-name: ${{ matrix.repo }}
+          subject-digest: ${{ steps.meta.outputs.dev_digest }}
+          push-to-registry: true
+
+      - name: Attest Merged SPDX SBOM (dev)
+        if: steps.meta.outputs.dev_digest != ''
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # v2
+        with:
+          subject-name: ${{ matrix.repo }}
+          subject-digest: ${{ steps.meta.outputs.dev_digest }}
+          sbom-path: bundle/artifacts/${{ matrix.product_type }}-${{ matrix.series }}-dev.spdx.json
           push-to-registry: true
 
       - name: Attest SLSA Build Provenance (cli)
@@ -1395,53 +1613,12 @@ jobs:
             printf 'Verified multi-arch (`linux/amd64` + `linux/arm64`) OpenELS release (`%s`).\n\n' "${REL_TAG}"
           } > "${NOTES_FILE}"
 
-          if [ "${PRODUCT_TYPE}" = "mysql" ]; then
-            DIG="$(jq -r '.standard' bundle/digests.json)"
-            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
-            printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
-            printf 'Includes GPG-verified GPLv2 corresponding source archives (anchored to Ubuntu `InRelease`), full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs).\n' >> "${NOTES_FILE}"
-            FILES+=(
-              "bundle/artifacts/mysql-${SERIES}.spdx.json"
-              "bundle/artifacts/mysql-${SERIES}.openvex.json"
-              "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
-              "bundle/artifacts/mysql-${SERIES}.trivy.json"
-              "bundle/artifacts/mysql-${SERIES}.arm64.trivy.json"
-              bundle/artifacts/mysql-${SERIES}-gpl-sources/*
-            )
-          elif [ "${PRODUCT_TYPE}" = "nginx" ]; then
-            DIG="$(jq -r '.standard' bundle/digests.json)"
-            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
-            printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
-            printf 'Includes GPG-verified Ubuntu `noble/main` source archives (BSD-2-Clause), full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Note: built on Ubuntu OpenSSL 3.0.x (non-PQC); terminate public PQC-sensitive TLS behind an OpenSSL 3.5+ edge.\n' >> "${NOTES_FILE}"
-            FILES+=(
-              "bundle/artifacts/nginx-${SERIES}.spdx.json"
-              "bundle/artifacts/nginx-${SERIES}.openvex.json"
-              "bundle/artifacts/nginx-${SERIES}.gpl-source-manifest.json"
-              "bundle/artifacts/nginx-${SERIES}.trivy.json"
-              "bundle/artifacts/nginx-${SERIES}.arm64.trivy.json"
-              bundle/artifacts/nginx-${SERIES}-sources/*
-            )
-          elif [ "${PRODUCT_TYPE}" = "redis" ]; then
-            DIG="$(jq -r '.standard' bundle/digests.json)"
-            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
-            printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
-            printf 'Includes GPG-verified Debian 12 LTS (`bookworm-security`, anchored to Debian `InRelease`, community best-effort tier) BSD-3-Clause source archives, full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs).\n' >> "${NOTES_FILE}"
-            FILES+=(
-              "bundle/artifacts/redis-${SERIES}.spdx.json"
-              "bundle/artifacts/redis-${SERIES}.openvex.json"
-              "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
-              "bundle/artifacts/redis-${SERIES}.trivy.json"
-              "bundle/artifacts/redis-${SERIES}.arm64.trivy.json"
-              bundle/artifacts/redis-${SERIES}-sources/*
-            )
-          elif [ "${PRODUCT_TYPE}" = "postgres" ]; then
-            DIG="$(jq -r '.standard' bundle/digests.json)"
-            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
-
-            # Publish or cross-verify deduplicated AlmaLinux base-layer Copyleft SRPM archive release (Option A)
-            BASE_TAR="bundle/artifacts/postgres-${SERIES}-srpms/${BASE_SRPM_TAG}-copyleft-srpms.tar"
-            BASE_IDX="bundle/artifacts/postgres-${SERIES}-srpms/${BASE_SRPM_TAG}-index.json"
-            LOCAL_SRPM_IDX="bundle/artifacts/postgres-${SERIES}-srpms/srpm-archive-index.json"
+          ensure_almalinux_base_srpm_release() {
+            local srpm_dir="$1"
+            local BASE_TAR="${srpm_dir}/${BASE_SRPM_TAG}-copyleft-srpms.tar"
+            local BASE_IDX="${srpm_dir}/${BASE_SRPM_TAG}-index.json"
+            local LOCAL_SRPM_IDX="${srpm_dir}/srpm-archive-index.json"
+            local BASE_REL_OUT BASE_RC BASE_NEEDS_VERIFY CREATE_OUT CREATE_RC PROMOTED
             set +e
             BASE_REL_OUT="$(gh release view "${BASE_SRPM_TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft,assets 2>&1)"
             BASE_RC=$?
@@ -1454,7 +1631,7 @@ jobs:
               fi
               test -s "${BASE_TAR}"
               test -s "${BASE_IDX}"
-              BASE_NOTES="bundle/base-srpm-notes.md"
+              local BASE_NOTES="bundle/base-srpm-notes.md"
               printf 'Deduplicated AlmaLinux base-layer Copyleft SRPM archive (`%s`).\n\nShared across OpenELS AlmaLinux-based stacks sharing this exact pinned base image digest (3-year corresponding source archival).\n' "${BASE_SRPM_TAG}" > "${BASE_NOTES}"
               set +e
               CREATE_OUT="$(gh release create "${BASE_SRPM_TAG}" --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --draft --latest=false \
@@ -1487,10 +1664,9 @@ jobs:
             fi
             if [ "${BASE_NEEDS_VERIFY}" -eq 1 ]; then
               if [ "$(printf '%s' "${BASE_REL_OUT}" | jq -r '.isDraft')" = "true" ]; then
-                # Resumable draft recovery for base SRPM release: verify/upload missing assets and promote with retry
                 test -s "${BASE_TAR}"
                 test -s "${BASE_IDX}"
-                BASE_UPLOAD=()
+                local BASE_UPLOAD=() bf bname lsize rsize
                 for bf in "${BASE_TAR}" "${BASE_IDX}"; do
                   bname="$(basename "${bf}")"
                   lsize="$(stat -c '%s' "${bf}")"
@@ -1518,6 +1694,7 @@ jobs:
                 test "${PROMOTED}" -eq 1
                 BASE_REL_OUT="$(gh release view "${BASE_SRPM_TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft,assets)"
               fi
+              local BASE_ASSETS EXP_DIGEST EXP_BSHA PUB_DIGEST PUB_BSHA
               BASE_ASSETS="$(printf '%s' "${BASE_REL_OUT}" | jq -r '.assets[].name')"
               if ! printf '%s\n' "${BASE_ASSETS}" | grep -Fxq "${BASE_SRPM_TAG}-copyleft-srpms.tar" || \
                  ! printf '%s\n' "${BASE_ASSETS}" | grep -Fxq "${BASE_SRPM_TAG}-index.json"; then
@@ -1536,6 +1713,73 @@ jobs:
                 exit 1
               fi
             fi
+          }
+
+          if [ "${PRODUCT_TYPE}" = "mysql" ]; then
+            DIG="$(jq -r '.standard' bundle/digests.json)"
+            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
+            printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+            printf 'Includes GPG-verified GPLv2 corresponding source archives (anchored to Ubuntu `InRelease`), full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs).\n' >> "${NOTES_FILE}"
+            FILES+=(
+              "bundle/artifacts/mysql-${SERIES}.spdx.json"
+              "bundle/artifacts/mysql-${SERIES}.openvex.json"
+              "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
+              "bundle/artifacts/mysql-${SERIES}.trivy.json"
+              "bundle/artifacts/mysql-${SERIES}.arm64.trivy.json"
+              bundle/artifacts/mysql-${SERIES}-gpl-sources/*
+            )
+          elif [ "${PRODUCT_TYPE}" = "nginx" ]; then
+            DIG="$(jq -r '.standard' bundle/digests.json)"
+            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
+            printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+            printf 'Includes GPG-verified Ubuntu `noble/main` source archives (BSD-2-Clause), full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Note: built on Ubuntu OpenSSL 3.0.x (non-PQC); terminate public PQC-sensitive TLS behind an OpenSSL 3.5+ edge.\n' >> "${NOTES_FILE}"
+            FILES+=(
+              "bundle/artifacts/nginx-${SERIES}.spdx.json"
+              "bundle/artifacts/nginx-${SERIES}.openvex.json"
+              "bundle/artifacts/nginx-${SERIES}.gpl-source-manifest.json"
+              "bundle/artifacts/nginx-${SERIES}.trivy.json"
+              "bundle/artifacts/nginx-${SERIES}.arm64.trivy.json"
+              bundle/artifacts/nginx-${SERIES}-sources/*
+            )
+          elif [ "${PRODUCT_TYPE}" = "redis" ]; then
+            DIG="$(jq -r '.standard' bundle/digests.json)"
+            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              ensure_almalinux_base_srpm_release "bundle/artifacts/redis-${SERIES}-srpms"
+              printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+              printf 'Includes GPG-verified AlmaLinux 9 Full-Life BSD-3-Clause Redis %s source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Built on AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL when TLS is enabled; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+              FILES+=(
+                "bundle/artifacts/redis-${SERIES}.spdx.json"
+                "bundle/artifacts/redis-${SERIES}.openvex.json"
+                "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
+                "bundle/artifacts/redis-${SERIES}.trivy.json"
+                "bundle/artifacts/redis-${SERIES}.arm64.trivy.json"
+                "bundle/artifacts/redis-${SERIES}-srpms/srpm-archive-index.json"
+                "bundle/artifacts/redis-${SERIES}-sources/SHA256SUMS"
+                bundle/artifacts/redis-${SERIES}-sources/*.src.rpm
+                bundle/artifacts/redis-${SERIES}-sources/rpms/x86_64/*.rpm
+                bundle/artifacts/redis-${SERIES}-sources/rpms/aarch64/*.rpm
+              )
+              INC_TAR="bundle/artifacts/redis-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
+              if [ -f "${INC_TAR}" ]; then
+                FILES+=("${INC_TAR}")
+              fi
+            else
+              printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+              printf 'Includes GPG-verified Debian 12 LTS (`bookworm-security`, anchored to Debian `InRelease`, community best-effort tier) BSD-3-Clause source archives, full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs).\n' >> "${NOTES_FILE}"
+              FILES+=(
+                "bundle/artifacts/redis-${SERIES}.spdx.json"
+                "bundle/artifacts/redis-${SERIES}.openvex.json"
+                "bundle/artifacts/redis-${SERIES}.gpl-source-manifest.json"
+                "bundle/artifacts/redis-${SERIES}.trivy.json"
+                "bundle/artifacts/redis-${SERIES}.arm64.trivy.json"
+                bundle/artifacts/redis-${SERIES}-sources/*
+              )
+            fi
+          elif [ "${PRODUCT_TYPE}" = "postgres" ]; then
+            DIG="$(jq -r '.standard' bundle/digests.json)"
+            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
+            ensure_almalinux_base_srpm_release "bundle/artifacts/postgres-${SERIES}-srpms"
 
             printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
             printf 'Includes GPG-verified AlmaLinux 9 Full-Life PostgreSQL %s source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Built on AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
@@ -1552,6 +1796,37 @@ jobs:
               bundle/artifacts/postgres-${SERIES}-sources/rpms/aarch64/*.rpm
             )
             INC_TAR="bundle/artifacts/postgres-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
+            if [ -f "${INC_TAR}" ]; then
+              FILES+=("${INC_TAR}")
+            fi
+          elif [ "${PRODUCT_TYPE}" = "python" ]; then
+            ensure_almalinux_base_srpm_release "bundle/artifacts/python-${SERIES}-srpms"
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r --arg v "$V" '.[$v]')"
+              printf -- '- `%s` (`%s`): `%s@%s`\n' "${V}" "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+              if [ "${V}" = "standard" ]; then
+                ART_PFX="python-${SERIES}"
+              else
+                ART_PFX="python-${SERIES}-${V}"
+              fi
+              FILES+=(
+                "bundle/artifacts/${ART_PFX}.spdx.json"
+                "bundle/artifacts/${ART_PFX}.openvex.json"
+                "bundle/artifacts/${ART_PFX}.gpl-source-manifest.json"
+                "bundle/artifacts/${ART_PFX}.trivy.json"
+                "bundle/artifacts/${ART_PFX}.arm64.trivy.json"
+              )
+            done
+            printf '\nIncludes GPG-verified AlmaLinux 9 Full-Life Python %s (`PSF-2.0`, `standard` + `dev` variants) source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival across both variants (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Linked against AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+            FILES+=(
+              "bundle/artifacts/python-${SERIES}-srpms/srpm-archive-index.json"
+              "bundle/artifacts/python-${SERIES}-sources/SHA256SUMS"
+              bundle/artifacts/python-${SERIES}-sources/*.src.rpm
+              bundle/artifacts/python-${SERIES}-sources/rpms/x86_64/*.rpm
+              bundle/artifacts/python-${SERIES}-sources/rpms/aarch64/*.rpm
+            )
+            INC_TAR="bundle/artifacts/python-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
             if [ -f "${INC_TAR}" ]; then
               FILES+=("${INC_TAR}")
             fi

@@ -174,3 +174,45 @@ def postgres13_image() -> str:
         timeout=900,
     )
     return tag
+
+
+@pytest.fixture(scope="session")
+def redis62_image() -> str:
+    override = os.environ.get("OPENELS_REDIS62_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/redis-compat:6.2"
+    run_cmd(
+        ["docker", "build", "-f", "redis/6.2/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=900,
+    )
+    return tag
+
+
+@pytest.fixture(scope="session")
+def python39_standard_image() -> str:
+    override = os.environ.get("OPENELS_PYTHON39_STANDARD_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/python-compat:3.9"
+    run_cmd(
+        ["docker", "build", "-f", "python/3.9/standard/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=900,
+    )
+    return tag
+
+
+@pytest.fixture(scope="session")
+def python39_dev_image() -> str:
+    override = os.environ.get("OPENELS_PYTHON39_DEV_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/python-compat:3.9-dev"
+    run_cmd(
+        ["docker", "build", "-f", "python/3.9/dev/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=900,
+    )
+    return tag

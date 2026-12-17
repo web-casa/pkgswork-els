@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from functools import cmp_to_key
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Literal, Union
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -40,18 +40,22 @@ from openels.models import (
     SAFE_TAG_RE,
     SERIES_RE,
     SNAPSHOT_RE,
+    AlmalinuxBaseImageSpec,
     AlmalinuxLockedRpmRef,
+    AlmalinuxRpmUpstreamSpec,
     AlmalinuxSrpmRef,
     DebianSourceFileRef,
     MysqlRecipe,
     NginxRecipe,
     PostgresRecipe,
+    PythonRecipe,
     Recipe,
     RedisRecipe,
     RuntimePhpRecipe,
     SourceFileRef,
     atomic_write_text,
     extract_deb_upstream_version,
+    is_almalinux_recipe,
     load_all_recipes,
     validate_strict_https_url,
 )
@@ -62,6 +66,7 @@ from openels.rpm_utils import (
     decompress_bounded,
     extract_rpm_upstream_version,
     format_el_immutable_tag,
+    format_el_variant_immutable_tag,
     parse_almalinux_oval_xml,
     parse_primary_xml,
     parse_repomd_xml,
@@ -461,8 +466,9 @@ class WatchReport(BaseModel):
     mysql: list[MysqlWatchResult] = Field(default_factory=list)
     runtime_php: list[RuntimePhpWatchResult] = Field(default_factory=list)
     nginx: list[MysqlWatchResult] = Field(default_factory=list)
-    redis: list[DebianWatchResult] = Field(default_factory=list)
+    redis: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = Field(default_factory=list)
     postgres: list[AlmalinuxWatchResult] = Field(default_factory=list)
+    python: list[AlmalinuxWatchResult] = Field(default_factory=list)
 
     @property
     def has_updates(self) -> bool:
@@ -471,6 +477,7 @@ class WatchReport(BaseModel):
             or any(n.update_available for n in self.nginx)
             or any(r.update_available for r in self.redis)
             or any(pg.update_available for pg in self.postgres)
+            or any(py.update_available for py in self.python)
             or any(p.update_available and not p.history_rewritten for p in self.runtime_php)
         )
 
@@ -1383,11 +1390,15 @@ def _fetch_rpm_primary_for_watch(
 def watch_almalinux_recipe(
     client: httpx.Client,
     recipe_rel_path: str,
-    recipe: PostgresRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
     *,
     pinned_only: bool = False,
 ) -> AlmalinuxWatchResult:
     """Watch AlmaLinux Errata JSON + OVAL XML + repodata using rpmvercmp and (name, arch, module_stream)."""
+    if not is_almalinux_recipe(recipe):
+        raise ValueError(f"watch_almalinux_recipe requires an AlmaLinux recipe, got {recipe.product_type!r}")
+    assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+    assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
     up = recipe.upstream
     required_arches = [OCI_PLATFORM_TO_RPM_ARCH[a] for a in recipe.architectures]
     target_names = sorted({r.name for r in up.locked_rpms})
@@ -1622,7 +1633,7 @@ def watch_almalinux_recipe(
 
 def run_watch(
     repo_root: Path,
-    target: Literal["all", "mysql", "runtime-php", "nginx", "redis", "postgres"] = "all",
+    target: Literal["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python"] = "all",
     cross_check_limit: int = 25,
     *,
     pinned_only: bool = False,
@@ -1631,8 +1642,9 @@ def run_watch(
     mysql_results: list[MysqlWatchResult] = []
     php_results: list[RuntimePhpWatchResult] = []
     nginx_results: list[MysqlWatchResult] = []
-    redis_results: list[DebianWatchResult] = []
+    redis_results: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = []
     postgres_results: list[AlmalinuxWatchResult] = []
+    python_results: list[AlmalinuxWatchResult] = []
     ghsa_cache: dict[str, tuple[int, dict[str, object] | None]] = {}
     ubuntu_usn_oval_cache: dict[str, UbuntuUsnOvalIndex] = {}
 
@@ -1667,16 +1679,35 @@ def run_watch(
                     )
                 )
             elif isinstance(recipe, RedisRecipe) and target in ("all", "redis"):
-                redis_results.append(
-                    watch_debian_recipe(
+                if is_almalinux_recipe(recipe):
+                    redis_results.append(
+                        watch_almalinux_recipe(
+                            public_client,
+                            rel,
+                            recipe,
+                            pinned_only=pinned_only,
+                        )
+                    )
+                else:
+                    redis_results.append(
+                        watch_debian_recipe(
+                            public_client,
+                            rel,
+                            recipe,
+                            pinned_only=pinned_only,
+                        )
+                    )
+            elif isinstance(recipe, PostgresRecipe) and target in ("all", "postgres"):
+                postgres_results.append(
+                    watch_almalinux_recipe(
                         public_client,
                         rel,
                         recipe,
                         pinned_only=pinned_only,
                     )
                 )
-            elif isinstance(recipe, PostgresRecipe) and target in ("all", "postgres"):
-                postgres_results.append(
+            elif isinstance(recipe, PythonRecipe) and target in ("all", "python"):
+                python_results.append(
                     watch_almalinux_recipe(
                         public_client,
                         rel,
@@ -1704,6 +1735,7 @@ def run_watch(
         nginx=nginx_results,
         redis=redis_results,
         postgres=postgres_results,
+        python=python_results,
     )
 
 
@@ -1743,7 +1775,14 @@ def apply_watch_report(
 
     # Phase 0: Reject duplicate recipe_path entries across the entire report
     seen_paths: set[str] = set()
-    for item in (*report.mysql, *report.runtime_php, *report.nginx, *report.redis, *report.postgres):
+    for item in (
+        *report.mysql,
+        *report.runtime_php,
+        *report.nginx,
+        *report.redis,
+        *report.postgres,
+        *report.python,
+    ):
         if item.recipe_path in seen_paths:
             raise ValueError(f"Duplicate recipe_path in WatchReport: {item.recipe_path!r}")
         seen_paths.add(item.recipe_path)
@@ -1918,7 +1957,79 @@ def apply_watch_report(
             raise ValueError(f"Series mismatch for {n.recipe_path}: {validated.series} != {path.stem}")
         staged.append((path, yaml.safe_dump(raw, sort_keys=False, allow_unicode=True)))
 
+    def _stage_almalinux_update(
+        el_item: AlmalinuxWatchResult,
+        expected_product: Literal["postgres", "redis", "python"],
+    ) -> None:
+        if not el_item.update_available:
+            return
+        path = _resolve_recipe_path(repo_root, el_item.recipe_path)
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("product_type") != expected_product:
+            raise ValueError(f"Expected {expected_product} recipe at {el_item.recipe_path}")
+        current_recipe = RECIPE_ADAPTER.validate_python(raw)
+        if not is_almalinux_recipe(current_recipe):
+            raise ValueError(f"Expected AlmaLinux-backed {expected_product} recipe at {el_item.recipe_path}")
+        assert isinstance(current_recipe.upstream, AlmalinuxRpmUpstreamSpec)
+        if (
+            current_recipe.series != el_item.series
+            or current_recipe.upstream.package_evr != el_item.current_evr
+            or current_recipe.upstream.module_stream != el_item.module_stream
+        ):
+            raise ValueError(f"Stale or mismatched {expected_product} watch report for {el_item.recipe_path}")
+        if compare_rpm_evr(el_item.latest_evr, current_recipe.upstream.package_evr) <= 0:
+            raise ValueError(
+                f"Refusing non-forward {expected_product} update for {el_item.recipe_path}: "
+                f"{current_recipe.upstream.package_evr!r} -> {el_item.latest_evr!r}"
+            )
+        new_base_ver = extract_rpm_upstream_version(el_item.latest_evr)
+        if not new_base_ver.startswith(f"{current_recipe.series}."):
+            raise ValueError(
+                f"Refusing cross-series {expected_product} update for {el_item.recipe_path}: "
+                f"{el_item.latest_evr!r} does not match series {current_recipe.series!r}"
+            )
+        if not el_item.locked_rpms or el_item.primary_srpm is None:
+            raise ValueError(
+                f"Refusing incomplete {expected_product} watch report for {el_item.recipe_path}: "
+                "missing locked_rpms or primary_srpm"
+            )
+        new_rev = 1
+        if isinstance(current_recipe, PythonRecipe):
+            if any(
+                format_el_variant_immutable_tag(el_item.latest_evr, v, new_rev)
+                == current_recipe.immutable_tag(v)
+                for v in current_recipe.variants
+            ):
+                new_rev = current_recipe.revision + 1
+            for v in current_recipe.variants:
+                raw["tags"][v]["immutable"] = format_el_variant_immutable_tag(
+                    el_item.latest_evr, v, new_rev
+                )
+        else:
+            new_imm = format_el_immutable_tag(el_item.latest_evr, new_rev)
+            if new_imm == current_recipe.tags.immutable:
+                new_rev = current_recipe.revision + 1
+                new_imm = format_el_immutable_tag(el_item.latest_evr, new_rev)
+            raw["tags"]["immutable"] = new_imm
+
+        raw["revision"] = new_rev
+        raw["upstream"]["package_evr"] = el_item.latest_evr
+        raw["upstream"]["upstream_base_version"] = new_base_ver
+        raw["upstream"]["locked_rpms"] = [rpm.model_dump() for rpm in el_item.locked_rpms]
+        raw["upstream"]["primary_srpm"] = el_item.primary_srpm.model_dump()
+        raw["upstream"]["recent_alsas"] = el_item.recent_alsas
+        raw["upstream"]["post_eol_cve_count"] = len(el_item.post_eol_cves)
+        validated = RECIPE_ADAPTER.validate_python(raw)
+        if validated.series != path.stem:
+            raise ValueError(
+                f"Series mismatch for {el_item.recipe_path}: {validated.series} != {path.stem}"
+            )
+        staged.append((path, yaml.safe_dump(raw, sort_keys=False, allow_unicode=True)))
+
     for r in report.redis:
+        if isinstance(r, AlmalinuxWatchResult):
+            _stage_almalinux_update(r, "redis")
+            continue
         if not r.update_available:
             continue
         path = _resolve_recipe_path(repo_root, r.recipe_path)
@@ -1926,8 +2037,8 @@ def apply_watch_report(
         if not isinstance(raw, dict) or raw.get("product_type") != "redis":
             raise ValueError(f"Expected redis recipe at {r.recipe_path}")
         current_recipe = RECIPE_ADAPTER.validate_python(raw)
-        if not isinstance(current_recipe, RedisRecipe):
-            raise ValueError(f"Expected RedisRecipe at {r.recipe_path}")
+        if not isinstance(current_recipe, RedisRecipe) or is_almalinux_recipe(current_recipe):
+            raise ValueError(f"Expected Debian-backed RedisRecipe at {r.recipe_path}")
         if current_recipe.series != r.series or current_recipe.upstream.package_version != r.current_version:
             raise ValueError(f"Stale or mismatched redis watch report for {r.recipe_path}")
         if compare_deb_versions(r.latest_version, current_recipe.upstream.package_version) <= 0:
@@ -1958,54 +2069,10 @@ def apply_watch_report(
         staged.append((path, yaml.safe_dump(raw, sort_keys=False, allow_unicode=True)))
 
     for pg in report.postgres:
-        if not pg.update_available:
-            continue
-        path = _resolve_recipe_path(repo_root, pg.recipe_path)
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict) or raw.get("product_type") != "postgres":
-            raise ValueError(f"Expected postgres recipe at {pg.recipe_path}")
-        current_recipe = RECIPE_ADAPTER.validate_python(raw)
-        if not isinstance(current_recipe, PostgresRecipe):
-            raise ValueError(f"Expected PostgresRecipe at {pg.recipe_path}")
-        if (
-            current_recipe.series != pg.series
-            or current_recipe.upstream.package_evr != pg.current_evr
-            or current_recipe.upstream.module_stream != pg.module_stream
-        ):
-            raise ValueError(f"Stale or mismatched postgres watch report for {pg.recipe_path}")
-        if compare_rpm_evr(pg.latest_evr, current_recipe.upstream.package_evr) <= 0:
-            raise ValueError(
-                f"Refusing non-forward PostgreSQL update for {pg.recipe_path}: "
-                f"{current_recipe.upstream.package_evr!r} -> {pg.latest_evr!r}"
-            )
-        new_base_ver = extract_rpm_upstream_version(pg.latest_evr)
-        if not new_base_ver.startswith(f"{current_recipe.series}."):
-            raise ValueError(
-                f"Refusing cross-series PostgreSQL update for {pg.recipe_path}: "
-                f"{pg.latest_evr!r} does not match series {current_recipe.series!r}"
-            )
-        if not pg.locked_rpms or pg.primary_srpm is None:
-            raise ValueError(
-                f"Refusing incomplete PostgreSQL watch report for {pg.recipe_path}: "
-                "missing locked_rpms or primary_srpm"
-            )
-        new_rev = 1
-        new_imm = format_el_immutable_tag(pg.latest_evr, new_rev)
-        if new_imm == current_recipe.tags.immutable:
-            new_rev = current_recipe.revision + 1
-            new_imm = format_el_immutable_tag(pg.latest_evr, new_rev)
-        raw["revision"] = new_rev
-        raw["upstream"]["package_evr"] = pg.latest_evr
-        raw["upstream"]["upstream_base_version"] = new_base_ver
-        raw["upstream"]["locked_rpms"] = [rpm.model_dump() for rpm in pg.locked_rpms]
-        raw["upstream"]["primary_srpm"] = pg.primary_srpm.model_dump()
-        raw["upstream"]["recent_alsas"] = pg.recent_alsas
-        raw["upstream"]["post_eol_cve_count"] = len(pg.post_eol_cves)
-        raw["tags"]["immutable"] = new_imm
-        validated = RECIPE_ADAPTER.validate_python(raw)
-        if validated.series != path.stem:
-            raise ValueError(f"Series mismatch for {pg.recipe_path}: {validated.series} != {path.stem}")
-        staged.append((path, yaml.safe_dump(raw, sort_keys=False, allow_unicode=True)))
+        _stage_almalinux_update(pg, "postgres")
+
+    for py in report.python:
+        _stage_almalinux_update(py, "python")
 
     # Phase 3: Commit all validated changes atomically
     updated: list[Path] = []
@@ -2089,7 +2156,7 @@ def run_check_base(repo_root: Path) -> BaseWatchReport:
             latest_digest = _fetch_dockerhub_digest(
                 client, recipe.base_image.repository, recipe.base_image.tag
             )
-            if isinstance(recipe, PostgresRecipe):
+            if is_almalinux_recipe(recipe):
                 cur_snap = None
                 prop_snap = None
                 changed = latest_digest != recipe.base_image.digest
@@ -2132,7 +2199,7 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
         if not isinstance(raw, dict):
             raise ValueError(f"Recipe file {item.recipe_path} must be a YAML mapping")
         current_recipe = RECIPE_ADAPTER.validate_python(raw)
-        cur_snap = None if isinstance(current_recipe, PostgresRecipe) else current_recipe.base_image.apt_snapshot
+        cur_snap = None if is_almalinux_recipe(current_recipe) else current_recipe.base_image.apt_snapshot
         if (
             current_recipe.base_image.repository != item.repository
             or current_recipe.base_image.tag != item.tag
@@ -2148,7 +2215,7 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
         new_rev = current_recipe.revision + 1
         raw["revision"] = new_rev
         raw["base_image"]["digest"] = item.latest_digest
-        if not isinstance(current_recipe, PostgresRecipe):
+        if not is_almalinux_recipe(current_recipe):
             if item.proposed_snapshot is None:
                 raise ValueError(
                     f"BaseWatchReport for {item.recipe_path} missing proposed_snapshot for APT recipe"
@@ -2159,13 +2226,19 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
             raw["tags"]["immutable"] = format_mysql_immutable_tag(
                 current_recipe.upstream.package_version, new_rev
             )
+        elif isinstance(current_recipe, PythonRecipe):
+            for v in current_recipe.variants:
+                raw["tags"][v]["immutable"] = format_el_variant_immutable_tag(
+                    current_recipe.upstream.package_evr, v, new_rev
+                )
+        elif is_almalinux_recipe(current_recipe):
+            assert isinstance(current_recipe.upstream, AlmalinuxRpmUpstreamSpec)
+            raw["tags"]["immutable"] = format_el_immutable_tag(
+                current_recipe.upstream.package_evr, new_rev
+            )
         elif isinstance(current_recipe, RedisRecipe):
             raw["tags"]["immutable"] = format_debian_immutable_tag(
                 current_recipe.upstream.package_version, new_rev
-            )
-        elif isinstance(current_recipe, PostgresRecipe):
-            raw["tags"]["immutable"] = format_el_immutable_tag(
-                current_recipe.upstream.package_evr, new_rev
             )
         elif isinstance(current_recipe, RuntimePhpRecipe):
             raw["tags"]["immutable_template"] = format_runtime_immutable_template(

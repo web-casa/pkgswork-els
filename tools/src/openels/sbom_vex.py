@@ -11,12 +11,16 @@ from urllib.parse import quote
 from openels.models import (
     DIGEST_RE,
     SHA256_HEX_RE,
+    AlmalinuxBaseImageSpec,
+    AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
     PostgresRecipe,
+    PythonRecipe,
     Recipe,
     RedisRecipe,
     RuntimePhpRecipe,
+    is_almalinux_recipe,
 )
 from openels.rpm_utils import evaluate_rpm_license
 
@@ -121,14 +125,18 @@ def merge_custom_spdx(
             )
         if spdx_id not in doc_describes:
             doc_describes.append(spdx_id)
-    elif isinstance(recipe, (MysqlRecipe, NginxRecipe, RedisRecipe)):
-        # Record OpenELS provenance annotation on the SPDX document (idempotent)
+    elif is_almalinux_recipe(recipe):
+        assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+        assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
         annotations = merged.setdefault("annotations", [])
+        display_name = "PostgreSQL" if isinstance(recipe, PostgresRecipe) else recipe.product_type
+        variant_note = f" [{variant}]" if variant and isinstance(recipe, PythonRecipe) else ""
         comment = (
-            f"OpenELS {recipe.product_type} {recipe.series} Compat ({image_ref}@{image_digest}) "
+            f"OpenELS {display_name} {recipe.series}{variant_note} Compat ({image_ref}@{image_digest}) "
             f"packaging {recipe.upstream.provider} "
-            f"{recipe.upstream.source_name}={recipe.upstream.package_version} "
-            f"(snapshot={recipe.base_image.apt_snapshot})"
+            f"{recipe.upstream.source_name}={recipe.upstream.package_evr} "
+            f"(AlmaLinux {recipe.base_image.el_minor}, glibc={recipe.base_image.glibc_version}, "
+            f"openssl={recipe.base_image.openssl_series}.x)"
         )
         if not any(a.get("comment") == comment for a in annotations):
             annotations.append(
@@ -139,14 +147,14 @@ def merge_custom_spdx(
                     "comment": comment,
                 }
             )
-    elif isinstance(recipe, PostgresRecipe):
+    elif isinstance(recipe, (MysqlRecipe, NginxRecipe, RedisRecipe)):
+        # Record OpenELS provenance annotation on the SPDX document (idempotent)
         annotations = merged.setdefault("annotations", [])
         comment = (
-            f"OpenELS PostgreSQL {recipe.series} Compat ({image_ref}@{image_digest}) "
+            f"OpenELS {recipe.product_type} {recipe.series} Compat ({image_ref}@{image_digest}) "
             f"packaging {recipe.upstream.provider} "
-            f"{recipe.upstream.source_name}={recipe.upstream.package_evr} "
-            f"(AlmaLinux {recipe.base_image.el_minor}, glibc={recipe.base_image.glibc_version}, "
-            f"openssl={recipe.base_image.openssl_series}.x)"
+            f"{recipe.upstream.source_name}={recipe.upstream.package_version} "
+            f"(snapshot={recipe.base_image.apt_snapshot})"
         )
         if not any(a.get("comment") == comment for a in annotations):
             annotations.append(
@@ -208,6 +216,19 @@ def generate_openvex(
         )
         upstream_ref = f"{recipe.upstream.repository}/commit/{recipe.upstream.commit}"
         doc_tag = recipe.immutable_tag(variant or recipe.variants[0])
+    elif is_almalinux_recipe(recipe):
+        assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+        assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
+        subcomponent = _build_purl(
+            f"pkg:rpm/almalinux/{recipe.upstream.source_name}",
+            recipe.upstream.package_evr,
+            {"distro": f"almalinux-{recipe.base_image.el_major}"},
+        )
+        upstream_ref = recipe.upstream.errata_feed_url
+        if isinstance(recipe, PythonRecipe):
+            doc_tag = recipe.immutable_tag(variant or recipe.variants[0])
+        else:
+            doc_tag = recipe.tags.immutable
     elif isinstance(recipe, RedisRecipe):
         subcomponent = _build_purl(
             f"pkg:deb/debian/{recipe.upstream.source_name}",
@@ -215,14 +236,6 @@ def generate_openvex(
             {"distro": f"debian-{recipe.upstream.suite}"},
         )
         upstream_ref = recipe.upstream.security_tracker_url
-        doc_tag = recipe.tags.immutable
-    elif isinstance(recipe, PostgresRecipe):
-        subcomponent = _build_purl(
-            f"pkg:rpm/almalinux/{recipe.upstream.source_name}",
-            recipe.upstream.package_evr,
-            {"distro": f"almalinux-{recipe.base_image.el_major}"},
-        )
-        upstream_ref = recipe.upstream.errata_feed_url
         doc_tag = recipe.tags.immutable
     else:
         subcomponent = _build_purl(
@@ -563,7 +576,7 @@ def inspect_image_rpm_packages(local_image_tag: str) -> list[InstalledRpmPackage
 
 def build_rpm_copyleft_source_manifest(
     *,
-    recipe: PostgresRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
     recipe_rel_path: str,
     image_ref: str,
     image_digest: str,
@@ -573,6 +586,10 @@ def build_rpm_copyleft_source_manifest(
     require_complete_archive: bool = False,
 ) -> dict[str, Any]:
     """Generate full-image RPM Copyleft SRPM manifest & enforce Gate G5 100% archive mapping."""
+    if not is_almalinux_recipe(recipe):
+        raise ValueError(f"build_rpm_copyleft_source_manifest requires an AlmaLinux RPM recipe, got {recipe.product_type!r}")
+    assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+    assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
     if not DIGEST_RE.match(image_digest):
         raise ValueError(f"image_digest must match sha256:<64hex>, got: {image_digest!r}")
 

@@ -22,9 +22,11 @@ from openels.models import (
     MysqlRecipe,
     NginxRecipe,
     PostgresRecipe,
+    PythonRecipe,
     RedisRecipe,
     RuntimePhpRecipe,
     SourceFileRef,
+    is_almalinux_recipe,
     load_all_recipes,
     load_recipe,
     validate_repo_references,
@@ -36,6 +38,7 @@ from openels.rpm_utils import (
     decompress_bounded,
     evaluate_rpm_license,
     format_el_immutable_tag,
+    format_el_variant_immutable_tag,
     parse_almalinux_oval_xml,
     rpmvercmp,
 )
@@ -93,7 +96,7 @@ ALLOWED_BASE_REPOS = {
 
 def test_all_committed_recipes_validate(repo_root: Path) -> None:
     recipes = load_all_recipes(repo_root)
-    assert len(recipes) >= 8
+    assert len(recipes) >= 10
     types = {(r.product_type, r.series) for _, r in recipes}
     assert ("mysql", "8.0") in types
     assert ("runtime-php", "7.4") in types
@@ -101,14 +104,18 @@ def test_all_committed_recipes_validate(repo_root: Path) -> None:
     assert ("runtime-php", "8.1") in types
     assert ("runtime-php", "8.2") in types
     assert ("nginx", "1.24") in types
+    assert ("redis", "6.2") in types
     assert ("redis", "7.0") in types
     assert ("postgres", "13") in types
+    assert ("python", "3.9") in types
 
     for _, recipe in recipes:
         validate_repo_references(repo_root, recipe)
         assert recipe.base_image.repository in ALLOWED_BASE_REPOS
         if isinstance(recipe, RuntimePhpRecipe):
             assert set(recipe.variants) == {"cli", "fpm", "apache"}
+        if isinstance(recipe, PythonRecipe):
+            assert set(recipe.variants) == {"standard", "dev"}
 
 
 def test_rendered_files_have_zero_drift(repo_root: Path) -> None:
@@ -1300,11 +1307,13 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "web-casa/pkgswork-els" in catalog["oidc_identity_regex"]
 
     stacks = catalog["stacks"]
-    assert len(stacks) == 8
+    assert len(stacks) == 10
     expected_slugs = {
         "mysql-8.0",
         "nginx-1.24",
         "postgres-13",
+        "python-3.9",
+        "redis-6.2",
         "redis-7.0",
         "php-7.4",
         "php-8.0",
@@ -2235,3 +2244,208 @@ def test_ubuntu_usn_oval_bulk_cross_check_bz2_bounds_and_xxe_guard(repo_root: Pa
     ]
     assert "ubuntu_api_unavailable (ReadTimeout)" in res.canonical_cve_cross_check["CVE-2026-88892"]
     assert "noble" in oval_cache
+
+
+def test_stage2b2_el9_redis62_and_dual_variant_python39_models_render_watch_and_vex(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    # 1. Verify committed EL9 Redis 6.2 & dual-variant Python 3.9 recipes and rendered artifacts
+    r62 = load_recipe(repo_root / "recipes/redis/6.2.yaml")
+    assert isinstance(r62, RedisRecipe) and is_almalinux_recipe(r62)
+    assert r62.base_srpm_release_tag() == "srpms-almalinux9-4af44be4e5e2"
+
+    py39 = load_recipe(repo_root / "recipes/python/3.9.yaml")
+    assert isinstance(py39, PythonRecipe) and is_almalinux_recipe(py39)
+    assert py39.base_srpm_release_tag() == "srpms-almalinux9-4af44be4e5e2"
+    assert py39.immutable_tag("standard") == "3.9.25-17.el9_9.1-r1"
+    assert py39.immutable_tag("dev") == "3.9.25-17.el9_9.1-dev-r1"
+    assert format_el_variant_immutable_tag("0:3.9.25-17.el9_9.1", "standard", 2) == "3.9.25-17.el9_9.1-r2"
+    assert format_el_variant_immutable_tag("0:3.9.25-17.el9_9.1", "dev", 2) == "3.9.25-17.el9_9.1-dev-r2"
+
+    r62_df = (repo_root / "images/redis/6.2/Dockerfile").read_text(encoding="utf-8")
+    assert "rpmkeys --checksig" in r62_df and "redis-6.2.24-2.el9_9" in r62_df
+    assert "LICENSE.REDIS-BSD3" in r62_df and "DOCKER-REDIS-LICENSE" in r62_df
+
+    py_std_df = (repo_root / "images/python/3.9/standard/Dockerfile").read_text(encoding="utf-8")
+    py_dev_df = (repo_root / "images/python/3.9/dev/Dockerfile").read_text(encoding="utf-8")
+    assert "excludepkgs=python3,python3-libs,python3-devel" in py_std_df
+    assert "python3-devel-3.9.25" not in py_std_df
+    assert "python3-devel-3.9.25" in py_dev_df
+    assert "gcc" in py_dev_df and "make" in py_dev_df
+
+    # 2. Schema guards: mismatched Debian/AlmaLinux base vs upstream and duplicate Python tags must fail
+    bad_redis = yaml.safe_load((repo_root / "recipes/redis/6.2.yaml").read_text(encoding="utf-8"))
+    bad_redis["base_image"] = yaml.safe_load((repo_root / "recipes/redis/7.0.yaml").read_text(encoding="utf-8"))["base_image"]
+    with pytest.raises(ValidationError):
+        RECIPE_ADAPTER.validate_python(bad_redis)
+
+    bad_py = yaml.safe_load((repo_root / "recipes/python/3.9.yaml").read_text(encoding="utf-8"))
+    bad_py["tags"]["dev"]["floating"] = ["3.9"]
+    with pytest.raises(ValidationError, match="Duplicate OCI tag"):
+        RECIPE_ADAPTER.validate_python(bad_py)
+
+    # 3. SPDX + OpenVEX + CLI watch matching for both EL9 Redis 6.2 and Python 3.9 dev variant
+    digest = "sha256:" + "c" * 64
+    syft_path = tmp_path / "syft.spdx.json"
+    syft_path.write_text(
+        json.dumps({"spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT", "packages": [], "relationships": []}),
+        encoding="utf-8",
+    )
+    watch_doc = WatchReport(
+        checked_at="2026-12-17T00:00:00Z",
+        redis=[
+            AlmalinuxWatchResult(
+                recipe_path="recipes/redis/6.2.yaml",
+                series="6.2",
+                el_major=9,
+                el_minor="9.9",
+                module_stream=None,
+                current_evr=r62.upstream.package_evr,
+                latest_evr=r62.upstream.package_evr,
+                evaluated_evr=r62.upstream.package_evr,
+                update_available=False,
+                post_eol_cves=["CVE-2026-136156"],
+                verified_fixed_cves=["CVE-2026-136156"],
+                oval_cross_check={"CVE-2026-136156": "ALSA-2026:112713 verified"},
+            )
+        ],
+        python=[
+            AlmalinuxWatchResult(
+                recipe_path="recipes/python/3.9.yaml",
+                series="3.9",
+                el_major=9,
+                el_minor="9.9",
+                module_stream=None,
+                current_evr=py39.upstream.package_evr,
+                latest_evr=py39.upstream.package_evr,
+                evaluated_evr=py39.upstream.package_evr,
+                update_available=False,
+                post_eol_cves=["CVE-2026-116566", "CVE-2026-82049"],
+                verified_fixed_cves=["CVE-2026-116566"],
+                oval_cross_check={
+                    "CVE-2026-116566": "ALSA-2026:104736 verified",
+                    "CVE-2026-82049": "ALSA-2026:109345 pending OVAL",
+                },
+            )
+        ],
+    )
+    watch_path = tmp_path / "watch.json"
+    watch_path.write_text(json.dumps(watch_doc.model_dump()), encoding="utf-8")
+
+    parser = build_parser()
+    for rec_rel, img_ref, var, expected_fixed in (
+        ("recipes/redis/6.2.yaml", f"{r62.full_image_repo()}:{r62.tags.immutable}", None, 1),
+        ("recipes/python/3.9.yaml", f"{py39.full_image_repo()}:{py39.immutable_tag('dev')}", "dev", 1),
+    ):
+        out_spdx = tmp_path / f"{Path(rec_rel).stem}-{var or 'std'}.spdx.json"
+        out_vex = tmp_path / f"{Path(rec_rel).stem}-{var or 'std'}.vex.json"
+        argv = [
+            "sbom-vex",
+            "--recipe",
+            str(repo_root / rec_rel),
+            "--image-ref",
+            img_ref,
+            "--image-digest",
+            digest,
+            "--syft-spdx",
+            str(syft_path),
+            "--watch-report",
+            str(watch_path),
+            "--out-spdx",
+            str(out_spdx),
+            "--out-vex",
+            str(out_vex),
+        ]
+        if var:
+            argv.extend(["--variant", var])
+        args = parser.parse_args(argv)
+        assert args.func(args) == 0
+        vex = json.loads(out_vex.read_text(encoding="utf-8"))
+        assert sum(1 for s in vex["statements"] if s["status"] == "fixed") == expected_fixed
+
+    # 4. Atomic apply_watch_report & apply_base_report for EL9 Redis 6.2 and dual-variant Python 3.9
+    work = tmp_path / "repo"
+    for rel in ("recipes/redis/6.2.yaml", "recipes/python/3.9.yaml"):
+        dst = work / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text((repo_root / rel).read_text(encoding="utf-8"), encoding="utf-8")
+
+    new_py_evr = "0:3.9.25-18.el9_9"
+    new_py_srpm = "python3.9-3.9.25-18.el9_9.src.rpm"
+    upd_report = WatchReport(
+        checked_at="2026-12-18T00:00:00Z",
+        python=[
+            AlmalinuxWatchResult(
+                recipe_path="recipes/python/3.9.yaml",
+                series="3.9",
+                el_major=9,
+                el_minor="9.9",
+                module_stream=None,
+                current_evr=py39.upstream.package_evr,
+                latest_evr=new_py_evr,
+                evaluated_evr=new_py_evr,
+                update_available=True,
+                locked_rpms=[
+                    AlmalinuxLockedRpmRef(
+                        name=name,
+                        evr=new_py_evr,
+                        arch=arch,
+                        repo_id="appstream" if name == "python3-devel" else "baseos",
+                        filename=f"{name}-3.9.25-18.el9_9.{arch}.rpm",
+                        sha256="1" * 64,
+                        srpm=new_py_srpm,
+                    )
+                    for arch in ("x86_64", "aarch64")
+                    for name in ("python3", "python3-libs", "python3-devel")
+                ],
+                primary_srpm=AlmalinuxSrpmRef(
+                    filename=new_py_srpm,
+                    repo_id="baseos",
+                    url=f"https://vault.almalinux.org/9.9/BaseOS/Source/Packages/{new_py_srpm}",
+                    sha256="2" * 64,
+                ),
+                recent_alsas=["ALSA-2026:120000"],
+                post_eol_cves=["CVE-2026-99999"],
+            )
+        ],
+    )
+    updated = apply_watch_report(work, upd_report)
+    assert len(updated) == 1
+    reloaded_py = load_recipe(work / "recipes/python/3.9.yaml")
+    assert isinstance(reloaded_py, PythonRecipe)
+    assert reloaded_py.upstream.package_evr == new_py_evr
+    assert reloaded_py.immutable_tag("standard") == "3.9.25-18.el9_9-r1"
+    assert reloaded_py.immutable_tag("dev") == "3.9.25-18.el9_9-dev-r1"
+
+    base_rep = BaseWatchReport(
+        checked_at="2026-12-19T00:00:00Z",
+        updates=[
+            BaseImageUpdate(
+                recipe_path="recipes/redis/6.2.yaml",
+                repository="docker.io/library/almalinux",
+                tag="9-minimal",
+                current_digest=r62.base_image.digest,
+                latest_digest="sha256:" + "9" * 64,
+                current_snapshot=None,
+                proposed_snapshot=None,
+                update_available=True,
+            ),
+            BaseImageUpdate(
+                recipe_path="recipes/python/3.9.yaml",
+                repository="docker.io/library/almalinux",
+                tag="9-minimal",
+                current_digest=reloaded_py.base_image.digest,
+                latest_digest="sha256:" + "9" * 64,
+                current_snapshot=None,
+                proposed_snapshot=None,
+                update_available=True,
+            ),
+        ],
+    )
+    base_updated = apply_base_report(work, base_rep)
+    assert len(base_updated) == 2
+    r62_b = load_recipe(work / "recipes/redis/6.2.yaml")
+    py39_b = load_recipe(work / "recipes/python/3.9.yaml")
+    assert isinstance(r62_b, RedisRecipe) and r62_b.tags.immutable == "6.2.24-2.el9_9-r2"
+    assert isinstance(py39_b, PythonRecipe) and py39_b.immutable_tag("standard") == "3.9.25-18.el9_9-r2"
+    assert py39_b.immutable_tag("dev") == "3.9.25-18.el9_9-dev-r2"

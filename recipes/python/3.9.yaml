@@ -1,0 +1,116 @@
+schema_version: 1
+product_type: python
+series: "3.9"
+org: web-casa
+image_repo: python-compat
+revision: 1
+architectures:
+  - linux/amd64
+  - linux/arm64
+variants:
+  - standard
+  - dev
+base_image:
+  repository: docker.io/library/almalinux
+  tag: 9-minimal
+  digest: sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e
+  el_major: 9
+  el_minor: "9.9"
+  glibc_version: "2.34"
+  openssl_series: "3.5"
+  gpg_key_url: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9
+  gpg_key_fingerprint: BF18AC2876178908D6E71267D36CB86CB86B3716
+upstream:
+  provider: AlmaLinux 9 BaseOS + AppStream (Full-Life)
+  maintenance_tier: tier1_enterprise_lts
+  maintenance_note: >-
+    Non-modular RHEL/AlmaLinux 9 Full-Life system Python 3.9 RPM stream with
+    enterprise security backports through 2032-05-31 and system OpenSSL 3.5.x
+    (supports hybrid PQC X25519MLKEM768; does not claim CNSA 2.0 compliance).
+  support_until: "2032-05"
+  source_name: python3.9
+  repo_ids:
+    - baseos
+    - appstream
+  module_stream: null
+  package_evr: 0:3.9.25-17.el9_9.1
+  upstream_base_version: "3.9.25"
+  eol_baseline_evr: 0:3.9.25-2.el9_7
+  errata_feed_url: https://errata.almalinux.org/9/errata.full.json
+  oval_url: https://security.almalinux.org/oval/org.almalinux.alsa-9.xml
+  locked_rpms:
+    - name: python3
+      evr: 0:3.9.25-17.el9_9.1
+      arch: x86_64
+      repo_id: baseos
+      filename: python3-3.9.25-17.el9_9.1.x86_64.rpm
+      sha256: af97bf0ac2b673ba97431304d4f4d8e98321337443e2a05dcb3805718cf4cc31
+      srpm: python3.9-3.9.25-17.el9_9.1.src.rpm
+    - name: python3-libs
+      evr: 0:3.9.25-17.el9_9.1
+      arch: x86_64
+      repo_id: baseos
+      filename: python3-libs-3.9.25-17.el9_9.1.x86_64.rpm
+      sha256: 5a3ef1703de80c927b6429988e7ba49a90b2e27e5689a3fd7acf7462117bf95d
+      srpm: python3.9-3.9.25-17.el9_9.1.src.rpm
+    - name: python3-devel
+      evr: 0:3.9.25-17.el9_9.1
+      arch: x86_64
+      repo_id: appstream
+      filename: python3-devel-3.9.25-17.el9_9.1.x86_64.rpm
+      sha256: e58e75e0a72a744fa8f03356f6294c7c050c30f0609d57e655730241e7ecaa6e
+      srpm: python3.9-3.9.25-17.el9_9.1.src.rpm
+    - name: python3
+      evr: 0:3.9.25-17.el9_9.1
+      arch: aarch64
+      repo_id: baseos
+      filename: python3-3.9.25-17.el9_9.1.aarch64.rpm
+      sha256: 173c6fafd5acdad7079c9ce5f3ed50d5ab03da8f1de54256f35df447be3933ac
+      srpm: python3.9-3.9.25-17.el9_9.1.src.rpm
+    - name: python3-libs
+      evr: 0:3.9.25-17.el9_9.1
+      arch: aarch64
+      repo_id: baseos
+      filename: python3-libs-3.9.25-17.el9_9.1.aarch64.rpm
+      sha256: fbd5cb89918349137dd4b1faf0ed99c101dc1ce138caf0a8d6937a6abebe059b
+      srpm: python3.9-3.9.25-17.el9_9.1.src.rpm
+    - name: python3-devel
+      evr: 0:3.9.25-17.el9_9.1
+      arch: aarch64
+      repo_id: appstream
+      filename: python3-devel-3.9.25-17.el9_9.1.aarch64.rpm
+      sha256: aadfe156798e0732b42a63d7f261dc223e7193bc8df03c16ea75817aefb61ae6
+      srpm: python3.9-3.9.25-17.el9_9.1.src.rpm
+  primary_srpm:
+    filename: python3.9-3.9.25-17.el9_9.1.src.rpm
+    repo_id: baseos
+    url: https://vault.almalinux.org/9.9/BaseOS/Source/Packages/python3.9-3.9.25-17.el9_9.1.src.rpm
+    sha256: 08c24982d019a084fec7e1b8575490201681023b335f2801c7cf2226eff53565
+  recent_alsas:
+    - ALSA-2026:109345
+    - ALSA-2026:104736
+    - ALSA-2026:98533
+    - ALSA-2026:89742
+    - ALSA-2026:54268
+    - ALSA-2026:39798
+    - ALSA-2026:19216
+    - ALSA-2026:10949
+    - ALSA-2026:6766
+    - ALSA-2026:4168
+    - ALSA-2026:1478
+  post_eol_cve_count: 17
+licensing:
+  primary_license: PSF-2.0
+  written_offer_years: 3
+tags:
+  standard:
+    immutable: 3.9.25-17.el9_9.1-r1
+    floating:
+      - "3.9"
+      - 3.9-slim
+      - 3.9-el9
+  dev:
+    immutable: 3.9.25-17.el9_9.1-dev-r1
+    floating:
+      - 3.9-dev
+      - 3.9-el9-dev

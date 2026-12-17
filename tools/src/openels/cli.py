@@ -9,12 +9,16 @@ from openels.models import (
     DIGEST_RE,
     SAFE_TAG_RE,
     SHA256_HEX_RE,
+    AlmalinuxBaseImageSpec,
+    AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
     PostgresRecipe,
+    PythonRecipe,
     RedisRecipe,
     RuntimePhpRecipe,
     atomic_write_text,
+    is_almalinux_recipe,
     load_all_recipes,
     load_recipe,
     validate_repo_references,
@@ -37,7 +41,9 @@ from openels.verify_source import (
     verify_mysql_sources,
 )
 from openels.watch import (
+    AlmalinuxWatchResult,
     BaseWatchReport,
+    DebianWatchResult,
     WatchReport,
     apply_base_report,
     apply_watch_report,
@@ -198,18 +204,43 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
                     not_affected_ids.update(n.not_affected_cves)
                     advisory_details.update(n.canonical_cve_cross_check)
         elif isinstance(recipe, RedisRecipe):
-            for r in wdata.redis:
-                if r.series == recipe.series:
-                    matched = True
-                    if (
-                        r.current_version != recipe.upstream.package_version
-                        or r.evaluated_version != recipe.upstream.package_version
-                    ):
-                        raise ValueError(
-                            f"Refusing OpenVEX generation for redis/{recipe.series}: watch report "
-                            f"evaluated_version={r.evaluated_version!r} does not match recipe "
-                            f"package_version={recipe.upstream.package_version!r}."
-                        )
+            recipe_path_norm = Path(args.recipe).as_posix()
+            if is_almalinux_recipe(recipe):
+                assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
+                for r_el in wdata.redis:
+                    if not isinstance(r_el, AlmalinuxWatchResult):
+                        continue
+                    path_matches = recipe_path_norm.endswith(r_el.recipe_path)
+                    if r_el.series == recipe.series and r_el.module_stream == recipe.upstream.module_stream and path_matches:
+                        matched = True
+                        if (
+                            r_el.current_evr != recipe.upstream.package_evr
+                            or r_el.evaluated_evr != recipe.upstream.package_evr
+                        ):
+                            raise ValueError(
+                                f"Refusing OpenVEX generation for redis/{recipe.series}: watch report "
+                                f"evaluated_evr={r_el.evaluated_evr!r} / current_evr={r_el.current_evr!r} "
+                                f"does not match recipe package_evr={recipe.upstream.package_evr!r}. "
+                                "Run `openels watch --pinned` to anchor VEX strictly to the built recipe."
+                            )
+                        vuln_ids.extend(r_el.post_eol_cves)
+                        verified_fixed_ids.update(r_el.verified_fixed_cves)
+                        advisory_details.update(r_el.oval_cross_check)
+            else:
+                for r in wdata.redis:
+                    if not isinstance(r, DebianWatchResult):
+                        continue
+                    if r.series == recipe.series:
+                        matched = True
+                        if (
+                            r.current_version != recipe.upstream.package_version
+                            or r.evaluated_version != recipe.upstream.package_version
+                        ):
+                            raise ValueError(
+                                f"Refusing OpenVEX generation for redis/{recipe.series}: watch report "
+                                f"evaluated_version={r.evaluated_version!r} does not match recipe "
+                                f"package_version={recipe.upstream.package_version!r}."
+                            )
         elif isinstance(recipe, PostgresRecipe):
             recipe_path_norm = Path(args.recipe).as_posix()
             for pg in wdata.postgres:
@@ -229,6 +260,25 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
                     vuln_ids.extend(pg.post_eol_cves)
                     verified_fixed_ids.update(pg.verified_fixed_cves)
                     advisory_details.update(pg.oval_cross_check)
+        elif isinstance(recipe, PythonRecipe):
+            recipe_path_norm = Path(args.recipe).as_posix()
+            for py in wdata.python:
+                path_matches = recipe_path_norm.endswith(py.recipe_path)
+                if py.series == recipe.series and py.module_stream == recipe.upstream.module_stream and path_matches:
+                    matched = True
+                    if (
+                        py.current_evr != recipe.upstream.package_evr
+                        or py.evaluated_evr != recipe.upstream.package_evr
+                    ):
+                        raise ValueError(
+                            f"Refusing OpenVEX generation for python/{recipe.series}: watch report "
+                            f"evaluated_evr={py.evaluated_evr!r} / current_evr={py.current_evr!r} "
+                            f"does not match recipe package_evr={recipe.upstream.package_evr!r}. "
+                            "Run `openels watch --pinned` to anchor VEX strictly to the built recipe."
+                        )
+                    vuln_ids.extend(py.post_eol_cves)
+                    verified_fixed_ids.update(py.verified_fixed_cves)
+                    advisory_details.update(py.oval_cross_check)
         elif isinstance(recipe, RuntimePhpRecipe):
             for p in wdata.runtime_php:
                 if p.series == recipe.series:
@@ -304,7 +354,8 @@ def _cmd_gpl_manifest(args: argparse.Namespace) -> int:
         _parse_sha256sums(Path(args.primary_sha256sums)) if args.primary_sha256sums else None
     )
 
-    if isinstance(recipe, PostgresRecipe):
+    if is_almalinux_recipe(recipe):
+        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe))
         if args.rpm_tsv:
             rpm_packages = parse_rpm_inspection_tsv(Path(args.rpm_tsv).read_text(encoding="utf-8"))
         elif args.image_local_tag:
@@ -365,13 +416,18 @@ def _cmd_archive_srpms(args: argparse.Namespace) -> int:
     if not SAFE_TAG_RE.match(args.app_release_tag) or "/" in args.app_release_tag or ".." in args.app_release_tag:
         raise ValueError(f"Invalid --app-release-tag (must match SAFE_TAG_RE): {args.app_release_tag!r}")
     recipe = load_recipe(Path(args.recipe))
-    if not isinstance(recipe, PostgresRecipe):
-        raise ValueError(f"archive-srpms currently supports AlmaLinux RPM recipes only, got {recipe.product_type!r}")
+    if not is_almalinux_recipe(recipe):
+        raise ValueError(f"archive-srpms supports AlmaLinux RPM recipes only, got {recipe.product_type!r}")
+    assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe))
+    assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
 
+    img_pkgs = []
     if args.rpm_tsv:
-        img_pkgs = parse_rpm_inspection_tsv(Path(args.rpm_tsv).read_text(encoding="utf-8"))
+        for tsv_path in args.rpm_tsv:
+            img_pkgs.extend(parse_rpm_inspection_tsv(Path(tsv_path).read_text(encoding="utf-8")))
     elif args.image_local_tag:
-        img_pkgs = inspect_image_rpm_packages(args.image_local_tag)
+        for local_tag in args.image_local_tag:
+            img_pkgs.extend(inspect_image_rpm_packages(local_tag))
     else:
         raise ValueError("Must supply either --image-local-tag or --rpm-tsv")
 
@@ -417,6 +473,15 @@ def _cmd_verify_source(args: argparse.Namespace) -> int:
             ubuntu_keyring=Path(args.ubuntu_keyring) if args.ubuntu_keyring else None,
             require_gpg=args.require_gpg,
         )
+    elif is_almalinux_recipe(recipe):
+        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe))
+        results = verify_almalinux_sources(
+            recipe=recipe,
+            out_dir=Path(args.out_dir) if args.out_dir else None,
+            download=args.download,
+            require_gpg=args.require_gpg,
+            download_rpms=args.download_rpms,
+        )
     elif isinstance(recipe, RedisRecipe):
         results = verify_debian_sources(
             recipe=recipe,
@@ -424,14 +489,6 @@ def _cmd_verify_source(args: argparse.Namespace) -> int:
             download=args.download,
             debian_keyring=Path(args.debian_keyring) if args.debian_keyring else None,
             require_gpg=args.require_gpg,
-        )
-    elif isinstance(recipe, PostgresRecipe):
-        results = verify_almalinux_sources(
-            recipe=recipe,
-            out_dir=Path(args.out_dir) if args.out_dir else None,
-            download=args.download,
-            require_gpg=args.require_gpg,
-            download_rpms=args.download_rpms,
         )
     else:
         print(f"Skipping Debian/Ubuntu/AlmaLinux archive check for {recipe.product_type} (git-pinned upstream).")
@@ -460,7 +517,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch = sub.add_parser("watch", help="Query upstream security feeds (read-only).")
     p_watch.add_argument("--repo-root", default=".", help="Path to OpenELS repository root.")
     p_watch.add_argument(
-        "--target", choices=["all", "mysql", "runtime-php", "nginx", "redis", "postgres"], default="all"
+        "--target",
+        choices=["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python"],
+        default="all",
     )
     p_watch.add_argument(
         "--cross-check-limit",
@@ -529,8 +588,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Resolve, GPG-verify, and archive deduplicated AlmaLinux Copyleft SRPM bundles.",
     )
     p_arch.add_argument("--recipe", required=True)
-    p_arch.add_argument("--image-local-tag", default=None)
-    p_arch.add_argument("--rpm-tsv", default=None)
+    p_arch.add_argument("--image-local-tag", action="append", default=None)
+    p_arch.add_argument("--rpm-tsv", action="append", default=None)
     p_arch.add_argument("--base-rpm-tsv", default=None)
     p_arch.add_argument("--app-release-tag", required=True)
     p_arch.add_argument("--existing-base-index", default=None)
