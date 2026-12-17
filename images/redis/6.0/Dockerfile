@@ -112,7 +112,7 @@ RUN set -eux; \
       openssl-libs \
       shadow-utils \
       tzdata \
-      util-linux-core; \
+      util-linux; \
     microdnf clean all; \
     rm -rf /var/cache/dnf /var/cache/yum; \
     groupadd --system --gid 999 redis; \
