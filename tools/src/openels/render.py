@@ -275,7 +275,7 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     ),
                     (
                         "The apache variant runs AlmaLinux 8 httpd with mpm_prefork + mod_php5 (libphp5.so), "
-                        "UID/GID 33 www-data, /var/www/html DocumentRoot, and a drop-in apache2-foreground wrapper "
+                        "UID/GID 82 www-data (avoiding EL8 system group tape GID 33), /var/www/html DocumentRoot, and a drop-in apache2-foreground wrapper "
                         "(Apache configuration files live under /etc/httpd rather than Debian /etc/apache2)."
                     ),
                     (

@@ -69,8 +69,8 @@ RUN set -eux; \
       httpd; \
     microdnf --enablerepo=powertools install -y --setopt=install_weak_deps=0 --nodocs re2c; \
     microdnf clean all; \
-    groupadd --system --gid 33 www-data || true; \
-    useradd --system --uid 33 --gid 33 --home-dir /var/www --no-create-home --shell /sbin/nologin www-data || true; \
+    groupadd --system --gid 82 www-data; \
+    useradd --system --uid 82 --gid 82 --home-dir /var/www --no-create-home --shell /sbin/nologin www-data; \
     mkdir -p "$PHP_INI_DIR/conf.d" /usr/share/doc/openels /var/www/html; \
     chmod 0755 "$PHP_INI_DIR" "$PHP_INI_DIR/conf.d" /usr/share/doc/openels; \
     chmod 0755 /var/www/html; \
