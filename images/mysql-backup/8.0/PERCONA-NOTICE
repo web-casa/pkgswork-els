@@ -1,0 +1,36 @@
+INDEPENDENT COMMUNITY BUILD & TRADEMARK NON-AFFILIATION NOTICE
+
+This container image (ghcr.io/web-casa/mysql-backup-compat:8.0) is an independent
+community build distributed by Pkgs.Work ELS / OpenELS
+(https://pkgs.work/els | https://github.com/web-casa/pkgswork-els).
+
+1. Upstream Public Source Provenance
+   - Backup utilities (xtrabackup, xbcloud, xbstream, xbcrypt, and keyring
+     plugins) are compiled solely from publicly released GPL-2.0 source tags in
+     https://github.com/percona/percona-xtrabackup (specifically
+     percona-xtrabackup-8.0.35-36, commit 7233322c3bd27f0482a2a4e67edec97de887c14a),
+     together with Percona-Lab/libkmip (commit 00496b5f329f3424ec9e9226f2d96b372253e653,
+     Apache-2.0 OR BSD-3-Clause) and Boost 1.77.0 headers (BSL-1.0) on
+     AlmaLinux 9 minimal.
+   - This project NEVER accesses, mirrors, or redistributes Percona's private
+     commercial Post-EOL binary repositories or subscription packages.
+
+2. Upstream Maintenance Boundary Disclosure
+   - Upstream Percona XtraBackup 8.0 reached EOL in June 2026; tag
+     percona-xtrabackup-8.0.35-36 is currently the final publicly available
+     upstream tag with no 8.0.35-37+ Post-EOL C++ source tags published yet.
+   - OpenELS does NOT self-patch XtraBackup C++ internals. Ongoing security
+     maintenance in this image covers the AlmaLinux 9 Full-Life OS layer and
+     dynamically linked shared libraries (OpenSSL 3.5.x, libcurl, libzstd,
+     lz4-libs, libev, libaio, libgcrypt, glibc through 2032-05), while
+     automated monitoring tracks percona/percona-xtrabackup tags in case
+     Percona publishes Post-EOL source releases later.
+
+3. Trademark Non-Affiliation
+   - Percona and Percona XtraBackup are trademarks or registered trademarks of
+     Percona LLC.
+   - MySQL is a registered trademark of Oracle Corporation.
+   - AlmaLinux is a trademark of the AlmaLinux OS Foundation; Red Hat is a
+     registered trademark of Red Hat, Inc.
+   - Pkgs.Work ELS / OpenELS is NOT affiliated with, sponsored by, or endorsed
+     by Percona LLC, Oracle Corporation, AlmaLinux OS Foundation, or Red Hat.

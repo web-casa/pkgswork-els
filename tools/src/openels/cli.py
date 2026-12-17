@@ -11,9 +11,11 @@ from openels.models import (
     SHA256_HEX_RE,
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
+    MysqlBackupRecipe,
     MysqlRecipe,
     NginxRecipe,
     PerconaMysqlUpstreamSpec,
+    PerconaXtrabackupUpstreamSpec,
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
@@ -50,6 +52,7 @@ from openels.watch import (
     DebianWatchResult,
     MysqlWatchResult,
     PerconaMysqlWatchResult,
+    PerconaXtrabackupWatchResult,
     WatchReport,
     apply_base_report,
     apply_watch_report,
@@ -215,6 +218,26 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
                         verified_fixed_ids.update(m.verified_fixed_cves)
                         not_affected_ids.update(m.not_affected_cves)
                         advisory_details.update(m.canonical_cve_cross_check)
+        elif isinstance(recipe, MysqlBackupRecipe):
+            assert isinstance(recipe.upstream, PerconaXtrabackupUpstreamSpec)
+            for mb in wdata.mysql_backup:
+                if not isinstance(mb, PerconaXtrabackupWatchResult):
+                    continue
+                if mb.series == recipe.series:
+                    matched = True
+                    if (
+                        mb.current_commit != recipe.upstream.commit
+                        or mb.evaluated_commit != recipe.upstream.commit
+                    ):
+                        raise ValueError(
+                            f"Refusing OpenVEX generation for mysql-backup/{recipe.series}: watch report "
+                            f"evaluated_commit={mb.evaluated_commit!r} / current_commit={mb.current_commit!r} "
+                            f"does not match recipe commit={recipe.upstream.commit!r}. "
+                            "Run `openels watch --pinned` to anchor VEX strictly to the built recipe."
+                        )
+                    vuln_ids.extend(mb.explicit_cve_ids)
+                    verified_fixed_ids.update(mb.verified_fixed_cves)
+                    advisory_details.update(mb.advisory_details)
         elif isinstance(recipe, NginxRecipe):
             for n in wdata.nginx:
                 if n.series == recipe.series:
@@ -403,7 +426,7 @@ def _cmd_gpl_manifest(args: argparse.Namespace) -> int:
     )
 
     if has_almalinux_base_image(recipe):
-        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe))
+        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe, MysqlBackupRecipe))
         if args.rpm_tsv:
             rpm_packages = parse_rpm_inspection_tsv(Path(args.rpm_tsv).read_text(encoding="utf-8"))
         elif args.image_local_tag:
@@ -466,7 +489,7 @@ def _cmd_archive_srpms(args: argparse.Namespace) -> int:
     recipe = load_recipe(Path(args.recipe))
     if not has_almalinux_base_image(recipe):
         raise ValueError(f"archive-srpms supports AlmaLinux-backed recipes only, got {recipe.product_type!r}")
-    assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe))
+    assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe, MysqlBackupRecipe))
     assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
 
     img_pkgs = []
@@ -513,7 +536,7 @@ def _cmd_archive_srpms(args: argparse.Namespace) -> int:
 
 def _cmd_verify_source(args: argparse.Namespace) -> int:
     recipe = load_recipe(Path(args.recipe))
-    if isinstance(recipe, MysqlRecipe) and recipe.is_percona_source():
+    if (isinstance(recipe, MysqlRecipe) and recipe.is_percona_source()) or isinstance(recipe, MysqlBackupRecipe):
         results = verify_percona_mysql_sources(
             recipe=recipe,
             out_dir=Path(args.out_dir) if args.out_dir else None,
@@ -572,7 +595,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--repo-root", default=".", help="Path to OpenELS repository root.")
     p_watch.add_argument(
         "--target",
-        choices=["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python", "ruby"],
+        choices=["all", "mysql", "mysql-backup", "runtime-php", "nginx", "redis", "postgres", "python", "ruby"],
         default="all",
     )
     p_watch.add_argument(

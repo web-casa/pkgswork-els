@@ -9,6 +9,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from openels.models import (
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
+    MysqlBackupRecipe,
     MysqlRecipe,
     NginxRecipe,
     PerconaMysqlUpstreamSpec,
@@ -77,6 +78,10 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
     python_env = _make_jinja_env(python_tmpl_dir) if python_tmpl_dir.is_dir() else None
     ruby_tmpl_dir = repo_root / "images" / "ruby" / "templates"
     ruby_env = _make_jinja_env(ruby_tmpl_dir) if ruby_tmpl_dir.is_dir() else None
+    mysql_backup_tmpl_dir = repo_root / "images" / "mysql-backup" / "templates"
+    mysql_backup_env = (
+        _make_jinja_env(mysql_backup_tmpl_dir) if mysql_backup_tmpl_dir.is_dir() else None
+    )
 
     for recipe_path, recipe in load_all_recipes(repo_root):
         validate_repo_references(repo_root, recipe)
@@ -770,6 +775,104 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     "floating_tags": floating_tags,
                     "upstream_provider": recipe.upstream.provider,
                     "detail_api": f"/api/els/v1/ruby/{recipe.series}.json",
+                    "repo_data_path": repo_data_path,
+                }
+            )
+
+        elif isinstance(recipe, MysqlBackupRecipe):
+            if mysql_backup_env is None:
+                raise FileNotFoundError(
+                    f"Missing MySQL Backup Dockerfile template directory: {mysql_backup_tmpl_dir}"
+                )
+            tmpl = mysql_backup_env.get_template("Dockerfile.j2")
+            dockerfile_content = tmpl.render(recipe=recipe)
+            dockerfile_path = _assert_inside_repo(
+                repo_root, repo_root / "images" / "mysql-backup" / recipe.series / "Dockerfile"
+            )
+            artifacts.append(RenderedArtifact(path=dockerfile_path, content=dockerfile_content))
+
+            slug = f"mysql-backup-{recipe.series}"
+            repo_data_path = f"api/v1/mysql-backup/{recipe.series}.json"
+            api_payload = {
+                "schema_version": 1,
+                "slug": slug,
+                "product_type": recipe.product_type,
+                "series": recipe.series,
+                "recipe": rel_recipe,
+                "repository": recipe.full_image_repo(),
+                "architectures": recipe.architectures,
+                "tags": {
+                    "immutable": recipe.tags.immutable,
+                    "floating": recipe.tags.floating,
+                },
+                "builder_image": recipe.builder_image.model_dump(),
+                "base_image": recipe.base_image.model_dump(),
+                "upstream": {
+                    "provider": recipe.upstream.provider,
+                    "maintenance_tier": recipe.upstream.maintenance_tier,
+                    "maintenance_note": recipe.upstream.maintenance_note,
+                    "repository": recipe.upstream.repository,
+                    "release_notes_index_url": recipe.upstream.release_notes_index_url,
+                    "tag": recipe.upstream.tag,
+                    "commit": recipe.upstream.commit,
+                    "tag_date": recipe.upstream.tag_date,
+                    "percona_version": recipe.upstream.percona_version,
+                    "upstream_base_version": recipe.upstream.upstream_base_version,
+                    "eol_baseline_version": recipe.upstream.eol_baseline_version,
+                    "source_archive": recipe.upstream.source_archive.model_dump(),
+                    "libkmip_archive": recipe.upstream.libkmip_archive.model_dump(),
+                    "boost_archive": recipe.upstream.boost_archive.model_dump(),
+                    "post_eol_release_count": recipe.upstream.post_eol_release_count,
+                    "explicit_cve_ids": recipe.upstream.explicit_cve_ids,
+                    "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                },
+                "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                "known_limitations": [
+                    (
+                        f"Upstream Percona XtraBackup {recipe.series} reached EOL in June 2026; "
+                        f"`{recipe.upstream.tag}` is currently the final publicly tagged release with no "
+                        "subsequent Post-EOL C++ source tags published yet. OpenELS does NOT self-patch "
+                        "XtraBackup C++ internals: security maintenance currently covers the AlmaLinux "
+                        f"{recipe.base_image.el_minor} runtime OS and linked shared libraries (OpenSSL "
+                        f"{recipe.base_image.openssl_series}.x, libcurl, libzstd, lz4-libs, libev, libaio, "
+                        "libgcrypt, glibc through 2032-05), while `openels watch --target mysql-backup` "
+                        "monitors GitHub tags automatically if Percona publishes Post-EOL source tags later."
+                    ),
+                    (
+                        "Verified end-to-end in CI via live hot physical backup (native default check "
+                        "without `--no-server-version-check` plus `--stream=xbstream --compress=zstd`), "
+                        "`--decompress`, `--prepare`, wipe + `--copy-back` (UID/GID 999 parity), and "
+                        "byte-for-byte `CHECKSUM TABLE` against `ghcr.io/web-casa/mysql-compat:8.0` (8.0.46). "
+                        "If future MySQL 8.0.47+ updates exceed XtraBackup 8.0.35-36's server version table, "
+                        "`--no-server-version-check` and fresh backup-restore verification are required."
+                    ),
+                    (
+                        f"Linked against AlmaLinux {recipe.base_image.el_minor} system OpenSSL "
+                        f"{recipe.base_image.openssl_series}.x (`libssl.so.3` / `libcrypto.so.3`), supporting "
+                        "hybrid post-quantum TLS 1.3 key exchange (`X25519MLKEM768`) for TLS database and "
+                        "xbcloud object-storage connections when peers negotiate it (mitigates HNDL; does not "
+                        "constitute NSA CNSA 2.0 compliance)."
+                    ),
+                ],
+                "licensing": recipe.licensing.model_dump(),
+                "disclaimer": (
+                    f"Independent community container image compiled from publicly available Percona XtraBackup "
+                    f"{recipe.upstream.percona_version} GPL-2.0 source code; not affiliated with or endorsed by "
+                    "Percona LLC, Oracle Corporation, AlmaLinux OS Foundation, or Red Hat, Inc."
+                ),
+            }
+            api_path = _assert_inside_repo(repo_root, repo_root / repo_data_path)
+            artifacts.append(RenderedArtifact(path=api_path, content=_json_dumps(api_payload)))
+            catalog_entries.append(
+                {
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "repository": recipe.full_image_repo(),
+                    "immutable_tags": [recipe.tags.immutable],
+                    "floating_tags": recipe.tags.floating,
+                    "upstream_provider": recipe.upstream.provider,
+                    "detail_api": f"/api/els/v1/mysql-backup/{recipe.series}.json",
                     "repo_data_path": repo_data_path,
                 }
             )

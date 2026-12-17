@@ -1,0 +1,32 @@
+3-Year Written Offer for Corresponding Source Code (GPL-2.0-only / GPLv2 Section 3(b) / LGPL)
+
+This container image is distributed by Pkgs.Work ELS / OpenELS
+(https://github.com/web-casa/pkgswork-els) and contains free software licensed
+under GPL-2.0-only (Percona XtraBackup 8.0 public source code), Apache-2.0 OR
+BSD-3-Clause (Percona-Lab/libkmip), Boost Software License 1.0 (build-time
+Boost 1.77.0 headers), Apache-2.0 (OpenELS build automation), and
+GPL/LGPL/Copyleft AlmaLinux 9 minimal system packages.
+
+For at least three (3) years from the publication date of this image, OpenELS
+will provide to any third party a complete machine-readable copy of the
+corresponding source code, build recipes, Dockerfiles, and patches for all
+GPL/LGPL/Copyleft components distributed in this image, free of charge via
+HTTPS download (or at cost of physically performing source distribution):
+
+  1. Release Archives & Primary Sources (Percona XtraBackup 8.0.35-36 + libkmip
+     + Boost 1.77.0 + Incremental EL9 SRPMs):
+     https://github.com/web-casa/pkgswork-els/releases
+
+  2. Deduplicated AlmaLinux 9 Base-Layer Copyleft SRPM Archive:
+     Published under the matching `srpms-almalinux9-<digest>` GitHub Release tag
+     referenced in `gpl-source-manifest.json` and `srpm-archive-index.json`.
+
+  3. Full-Image Copyleft Manifest:
+     See `mysql-backup-8.0.gpl-source-manifest.json` attached to the matching
+     GitHub Release, providing SHA-256 verified links to every primary source
+     archive and 100% of installed AlmaLinux 9 Copyleft SRPMs.
+
+  4. Direct Source Request:
+     Open an issue labeled "gpl-source-request" at
+     https://github.com/web-casa/pkgswork-els/issues referencing this image's
+     @sha256 digest.

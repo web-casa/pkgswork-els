@@ -272,3 +272,17 @@ def ruby30_dev_image() -> str:
         timeout=900,
     )
     return tag
+
+
+@pytest.fixture(scope="session")
+def mysql_backup80_image() -> str:
+    override = os.environ.get("OPENELS_MYSQL_BACKUP80_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/mysql-backup-compat:8.0"
+    run_cmd(
+        ["docker", "build", "-f", "mysql-backup/8.0/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=3600,
+    )
+    return tag

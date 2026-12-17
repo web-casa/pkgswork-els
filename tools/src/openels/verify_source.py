@@ -28,9 +28,11 @@ from openels.models import (
     SHA256_HEX_RE,
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
+    MysqlBackupRecipe,
     MysqlRecipe,
     NginxRecipe,
     PerconaMysqlUpstreamSpec,
+    PerconaXtrabackupUpstreamSpec,
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
@@ -767,15 +769,23 @@ def _fetch_verified_rpm_primary_packages(
 
 
 def verify_percona_mysql_sources(
-    recipe: MysqlRecipe,
+    recipe: MysqlRecipe | MysqlBackupRecipe,
     out_dir: Path | None = None,
     download: bool = False,
 ) -> dict[str, str]:
-    """Verify reachability or download + SHA-256 verify Percona Server source & Boost archives."""
-    if not recipe.is_percona_source():
-        raise ValueError("verify_percona_mysql_sources requires a Percona-source MysqlRecipe")
-    assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
-    archives = [recipe.upstream.source_archive, recipe.upstream.boost_archive]
+    """Verify reachability or download + SHA-256 verify Percona public source, Boost, and libkmip archives."""
+    if isinstance(recipe, MysqlBackupRecipe):
+        assert isinstance(recipe.upstream, PerconaXtrabackupUpstreamSpec)
+        archives = [
+            recipe.upstream.source_archive,
+            recipe.upstream.libkmip_archive,
+            recipe.upstream.boost_archive,
+        ]
+    else:
+        if not recipe.is_percona_source():
+            raise ValueError("verify_percona_mysql_sources requires a Percona-source recipe")
+        assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+        archives = [recipe.upstream.source_archive, recipe.upstream.boost_archive]
     results: dict[str, str] = {}
     with httpx.Client(timeout=180.0, follow_redirects=False) as client:
         if not download:
@@ -832,7 +842,7 @@ def verify_percona_mysql_sources(
 
 def _prepare_almalinux_keyring(
     client: httpx.Client,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe,
     tmp_dir: Path,
 ) -> Path:
     if not has_almalinux_base_image(recipe):
@@ -1029,7 +1039,7 @@ def _build_deterministic_tar(src_files: list[tuple[str, Path]], out_tar: Path) -
 
 def archive_almalinux_copyleft_srpms(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe | MysqlBackupRecipe,
     image_copyleft_srpms: set[str],
     base_copyleft_srpms: set[str],
     out_dir: Path,

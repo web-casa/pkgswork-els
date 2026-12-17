@@ -34,8 +34,8 @@ Because OpenELS builds its EOL runtime from `remicollet/php-src-security` (and, 
 
 ## 3. Oracle MySQL & Upstream Trademark Boundaries
 
-- `MySQL` is a registered trademark of Oracle and/or its affiliates; `Percona` and `Percona Server` are trademarks of Percona LLC. OpenELS uses the repository name `ghcr.io/web-casa/mysql-compat` and descriptive phrases such as *"community container image compatible with MySQL 8.0 / 5.7"* without implying Oracle, Percona, or Ubuntu endorsement or using upstream logos.
-- **Preserved License Texts (MySQL Images)**: Every `mysql-compat` image includes verbatim copies of `LICENSE.GPLv2` and `SOURCE-OFFER.txt` under `/usr/share/doc/openels/`; `mysql-compat:5.7` additionally ships `PERCONA-NOTICE` and `LICENSE-APACHE-2.0`.
+- `MySQL` is a registered trademark of Oracle and/or its affiliates; `Percona`, `Percona Server`, and `Percona XtraBackup` are trademarks of Percona LLC. OpenELS uses neutral repository names `ghcr.io/web-casa/mysql-compat` and `ghcr.io/web-casa/mysql-backup-compat` with descriptive phrases such as *"community container image compatible with MySQL 8.0 / 5.7"* and *"MySQL 8.0 physical hot backup companion"* without implying Oracle, Percona, or Ubuntu endorsement or using upstream logos.
+- **Preserved License Texts (MySQL & MySQL Backup Images)**: Every `mysql-compat` and `mysql-backup-compat` image includes verbatim copies of `LICENSE.GPLv2` and `SOURCE-OFFER.txt` under `/usr/share/doc/openels/`; `mysql-compat:5.7` and `mysql-backup-compat:8.0` additionally ship `PERCONA-NOTICE` and `LICENSE-APACHE-2.0`.
 
 ---
 
@@ -52,6 +52,7 @@ OpenELS fulfills GPLv2 §2(a) and §3 obligations through three mandatory releas
    - For AlmaLinux RPM-based images (`almalinux_rpm`), each release inspects `rpm -qa`, evaluates every `%{LICENSE}` via structured SPDX/Fedora AST parsing, and immutably archives 100% of mandatory Copyleft (`GPL`/`LGPL`/`AGPL`/`MPL`/`GFDL`) SRPMs per §5.1 below (with deduplicated base-layer SRPM releases + per-stack incremental SRPM bundles).
    - Every image embeds `/usr/share/doc/openels/SOURCE-OFFER.txt` containing the written offer valid for **at least 3 years** from the image release date, plus license copies for all distributed OpenELS Apache-2.0 guard/helper scripts (`/usr/share/doc/openels/LICENSE-APACHE-2.0` where Apache-2.0 scripts are shipped) and upstream entrypoint/runtime notices. The verbatim canonical written offer texts embedded into production images are maintained as single sources of truth at:
      - MySQL Compat images: [`images/mysql/8.0/SOURCE-OFFER.txt`](../images/mysql/8.0/SOURCE-OFFER.txt), [`images/mysql/5.7/SOURCE-OFFER.txt`](../images/mysql/5.7/SOURCE-OFFER.txt)
+     - MySQL Backup Compat images: [`images/mysql-backup/8.0/SOURCE-OFFER.txt`](../images/mysql-backup/8.0/SOURCE-OFFER.txt)
      - OpenELS for PHP images: [`images/runtime-php/common/SOURCE-OFFER.txt`](../images/runtime-php/common/SOURCE-OFFER.txt)
      - Nginx Compat images: [`images/nginx/1.24/SOURCE-OFFER.txt`](../images/nginx/1.24/SOURCE-OFFER.txt)
      - Redis Compat images: [`images/redis/6.2/SOURCE-OFFER.txt`](../images/redis/6.2/SOURCE-OFFER.txt), [`images/redis/7.0/SOURCE-OFFER.txt`](../images/redis/7.0/SOURCE-OFFER.txt)
@@ -78,6 +79,7 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 | **Python 3.9** *(AlmaLinux 9 Full-Life, `standard` + `dev`)* | `PSF-2.0` | Direct `CMD ["python3"]` (no custom entrypoint; `LICENSE.PSF` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
 | **Ruby 3.0** *(AlmaLinux 9 Full-Life, `standard` + `dev`)* | `Ruby OR BSD-2-Clause` | Direct `CMD ["irb"]` (no custom entrypoint; `LICENSE.RUBY` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/ruby-compat` (no Ruby Association endorsement or logo) |
 | **MySQL 5.7** *(Percona Post-EOL public source on AlmaLinux 8 minimal, `linux/amd64`)* | `GPL-2.0-only` | `docker-library/mysql` (`GPL-2.0-only`, GPLv2 §2(a) modified header with `setpriv` + reverse 8.0 guard) | `ghcr.io/web-casa/mysql-compat:5.7` (no Oracle/Percona endorsement or logo; full Percona 5.7.44-60 + Boost 1.59.0 + 100% EL8 Copyleft SRPM archive) |
+| **MySQL 8.0 Physical Hot Backup** *(Percona XtraBackup 8.0 public source on AlmaLinux 9 minimal, `amd64` + `arm64`)* | `GPL-2.0-only` (`libkmip`: `Apache-2.0 OR BSD-3-Clause`, Boost: `BSL-1.0`) | Direct `ENTRYPOINT ["/usr/bin/xtrabackup"]` (`USER 999`; `LICENSE.GPLv2` + `PERCONA-NOTICE` + `SOURCE-OFFER.txt` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/mysql-backup-compat:8.0` (no Percona/XtraBackup trademarks in repo; full PXB 8.0.35-36 + libkmip + Boost 1.77.0 + 100% EL9 Copyleft SRPM archive) |
 
 ### Planned Phase 3–4 Stacks
 

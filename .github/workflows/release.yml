@@ -12,6 +12,7 @@ on:
           - all
           - mysql-5.7
           - mysql-8.0
+          - mysql-backup-8.0
           - nginx-1.24
           - redis-6.2
           - redis-7.0
@@ -103,7 +104,7 @@ jobs:
           uv run --project tools python - <<'PY'
           import json, os, subprocess
           from pathlib import Path
-          from openels.models import MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, is_almalinux_recipe, load_all_recipes
+          from openels.models import MysqlBackupRecipe, MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, is_almalinux_recipe, load_all_recipes
 
           stack = os.environ["INPUT_STACK"]
           skip_existing = os.environ.get("SKIP_EXISTING", "true").lower() == "true"
@@ -203,6 +204,51 @@ jobs:
                           else f"OpenELS MySQL {recipe.series} Compat {imm}"
                       ),
                       "base_srpm_release_tag": recipe.base_srpm_release_tag() if recipe.is_percona_source() else "",
+                      "immutable_map_json": json.dumps({"standard": imm}),
+                      "floating_map_json": json.dumps({"standard": recipe.tags.floating}),
+                  })
+
+              elif isinstance(recipe, MysqlBackupRecipe):
+                  series_id = f"mysql-backup-{recipe.series}"
+                  if stack not in ("all", series_id):
+                      continue
+                  matched_any_recipe = True
+                  repo = recipe.full_image_repo()
+                  imm = recipe.tags.immutable
+                  rel_tag = f"mysql-backup-{imm}"
+                  if tag_exists_fail_closed(repo, imm):
+                      if skip_existing:
+                          assert_release_published_before_skip(rel_tag, repo, imm)
+                          print(f"SKIP existing published immutable tag: {repo}:{imm} (Release {rel_tag})")
+                          continue
+                      raise SystemExit(f"ERROR: Immutable tag {repo}:{imm} already exists! Bump revision.")
+                  selected_arches = [
+                      (arch, platform, runner)
+                      for arch, platform, runner in arch_runners
+                      if platform in recipe.architectures
+                  ]
+                  for arch, platform, runner in selected_arches:
+                      build_include.append({
+                          "series_id": series_id,
+                          "target": f"{series_id}-standard",
+                          "repo": repo,
+                          "arch": arch,
+                          "platform": platform,
+                          "runner": runner,
+                          "context": "images",
+                          "dockerfile": f"images/mysql-backup/{recipe.series}/Dockerfile",
+                      })
+                  series_include.append({
+                      "series_id": series_id,
+                      "product_type": "mysql-backup",
+                      "series": recipe.series,
+                      "recipe_path": rel_recipe,
+                      "repo": repo,
+                      "variants_csv": "standard",
+                      "architectures_csv": ",".join(a for a, _, _ in selected_arches),
+                      "release_tag": rel_tag,
+                      "release_title": f"OpenELS MySQL {recipe.series} Physical Hot Backup Compat ({imm})",
+                      "base_srpm_release_tag": recipe.base_srpm_release_tag(),
                       "immutable_map_json": json.dumps({"standard": imm}),
                       "floating_map_json": json.dumps({"standard": recipe.tags.floating}),
                   })
@@ -499,6 +545,7 @@ jobs:
           set -euo pipefail
           case "${STACK_INPUT}" in
             all) WATCH_TARGET="all" ;;
+            mysql-backup-*) WATCH_TARGET="mysql-backup" ;;
             mysql-*) WATCH_TARGET="mysql" ;;
             nginx-*) WATCH_TARGET="nginx" ;;
             redis-*) WATCH_TARGET="redis" ;;
@@ -937,6 +984,58 @@ jobs:
                 --primary-sha256sums "bundle/artifacts/mysql-${SERIES}-gpl-sources/SHA256SUMS" \
                 --out "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
             fi
+          elif [ "${PRODUCT_TYPE}" = "mysql-backup" ]; then
+            DIG="$(jq -r '.standard' bundle/digests.json)"
+            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
+            LOCAL_TAG="openels-candidate/mysql-backup-compat:${SERIES}"
+            docker_pull_retry "${REPO}@${DIG}"
+            docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
+            test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "amd64"
+            docker_pull_retry "${PINNED_MYSQL_QA_IMAGE}"
+            test "$(docker inspect -f '{{.Architecture}}' "${PINNED_MYSQL_QA_IMAGE}")" = "amd64"
+            OPENELS_MYSQL_BACKUP80_IMAGE="${LOCAL_TAG}" OPENELS_MYSQL80_IMAGE="${PINNED_MYSQL_QA_IMAGE}" \
+              uv run --project tools pytest -v -m container tests/test_mysql_backup80_container.py
+
+            uv run --project tools openels verify-source \
+              --recipe "${RECIPE_PATH}" \
+              --out-dir "bundle/artifacts/mysql-backup-${SERIES}-gpl-sources" \
+              --download
+
+            BASE_IMAGE_REF="$(uv run --project tools python -c "from pathlib import Path; from openels.models import load_recipe; r=load_recipe(Path('${RECIPE_PATH}')); print(f'{r.base_image.repository}:{r.base_image.tag}@{r.base_image.digest}')")"
+            docker_pull_retry "${BASE_IMAGE_REF}"
+
+            ARCH_ARGS=(
+              --recipe "${RECIPE_PATH}"
+              --image-local-tag "${LOCAL_TAG}"
+              --app-release-tag "${REL_TAG}"
+              --out-dir "bundle/artifacts/mysql-backup-${SERIES}-srpms"
+            )
+            if [ -f bundle/existing-base-srpm-index.json ]; then
+              ARCH_ARGS+=(--existing-base-index bundle/existing-base-srpm-index.json)
+            fi
+            uv run --project tools openels archive-srpms "${ARCH_ARGS[@]}"
+
+            trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+              --format json -o "bundle/artifacts/mysql-backup-${SERIES}.trivy.json" "${LOCAL_TAG}"
+            syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/mysql-backup-${SERIES}.syft.spdx.json"
+            uv run --project tools openels sbom-vex \
+              --recipe "${RECIPE_PATH}" \
+              --image-ref "${REPO}:${IMM}" \
+              --image-digest "${DIG}" \
+              --syft-spdx "bundle/artifacts/mysql-backup-${SERIES}.syft.spdx.json" \
+              --watch-report bundle/watch-snapshot.json \
+              --out-spdx "bundle/artifacts/mysql-backup-${SERIES}.spdx.json" \
+              --out-vex "bundle/artifacts/mysql-backup-${SERIES}.openvex.json"
+            uv run --project tools openels gpl-manifest \
+              --repo-root . \
+              --recipe "${RECIPE_PATH}" \
+              --image-ref "${REPO}:${IMM}" \
+              --image-digest "${DIG}" \
+              --image-local-tag "${LOCAL_TAG}" \
+              --primary-sha256sums "bundle/artifacts/mysql-backup-${SERIES}-gpl-sources/SHA256SUMS" \
+              --srpm-archive-index "bundle/artifacts/mysql-backup-${SERIES}-srpms/srpm-archive-index.json" \
+              --require-complete-archive \
+              --out "bundle/artifacts/mysql-backup-${SERIES}.gpl-source-manifest.json"
           elif [ "${PRODUCT_TYPE}" = "nginx" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
@@ -1389,6 +1488,18 @@ jobs:
             OPENELS_MYSQL80_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_mysql80_container.py
             trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
               --format json -o "arm64-reports/mysql-${SERIES}.arm64.trivy.json" "${LOCAL_TAG}"
+          elif [ "${PRODUCT_TYPE}" = "mysql-backup" ]; then
+            DIG="$(jq -r '.standard' bundle/digests.json)"
+            LOCAL_TAG="openels-arm64/mysql-backup-compat:${SERIES}"
+            docker_pull_retry "${REPO}@${DIG}"
+            docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
+            test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "arm64"
+            docker_pull_retry "${PINNED_MYSQL_QA_IMAGE}"
+            test "$(docker inspect -f '{{.Architecture}}' "${PINNED_MYSQL_QA_IMAGE}")" = "arm64"
+            OPENELS_MYSQL_BACKUP80_IMAGE="${LOCAL_TAG}" OPENELS_MYSQL80_IMAGE="${PINNED_MYSQL_QA_IMAGE}" \
+              uv run --project tools pytest -v -m container tests/test_mysql_backup80_container.py
+            trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+              --format json -o "arm64-reports/mysql-backup-${SERIES}.arm64.trivy.json" "${LOCAL_TAG}"
           elif [ "${PRODUCT_TYPE}" = "nginx" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             LOCAL_TAG="openels-arm64/nginx-compat:${SERIES}"
@@ -1980,6 +2091,25 @@ jobs:
                 "bundle/artifacts/mysql-${SERIES}.arm64.trivy.json"
                 bundle/artifacts/mysql-${SERIES}-gpl-sources/*
               )
+            fi
+          elif [ "${PRODUCT_TYPE}" = "mysql-backup" ]; then
+            DIG="$(jq -r '.standard' bundle/digests.json)"
+            IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
+            ensure_almalinux_base_srpm_release "bundle/artifacts/mysql-backup-${SERIES}-srpms"
+            printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+            printf 'Compiled from verified public Percona XtraBackup %s GPL-2.0 GitHub source tag (`percona-xtrabackup-8.0.35-36` + `Percona-Lab/libkmip` + Boost `1.77.0`) on Full-Life AlmaLinux 9 minimal (`linux/amd64` + `linux/arm64`, OpenSSL `3.5.x`, `libcurl`, `libzstd`, `lz4`, `libev`, `libaio`, `libgcrypt`, UID/GID `999:999` parity). Verified end-to-end in CI on both `amd64` and `arm64` via hot physical backup, zstd xbstream decompress/prepare, wipe + `--copy-back`, and byte-for-byte `CHECKSUM TABLE` against live `ghcr.io/web-casa/mysql-compat:8.0` (`8.0.46`). Includes SHA-256 verified source archives, 100%% AlmaLinux 9 Copyleft SRPM archival (reusing `%s` + incremental EL9 bundle), custom SPDX 2.3 SBOM, OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Note: upstream XtraBackup 8.0 reached EOL in June 2026 and `8.0.35-36` is currently the final public tag; OpenELS maintains the AlmaLinux 9 OS/library layer through `2032-05` and monitors GitHub tags for any future Post-EOL source releases.\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+            FILES+=(
+              "bundle/artifacts/mysql-backup-${SERIES}.spdx.json"
+              "bundle/artifacts/mysql-backup-${SERIES}.openvex.json"
+              "bundle/artifacts/mysql-backup-${SERIES}.gpl-source-manifest.json"
+              "bundle/artifacts/mysql-backup-${SERIES}.trivy.json"
+              "bundle/artifacts/mysql-backup-${SERIES}.arm64.trivy.json"
+              "bundle/artifacts/mysql-backup-${SERIES}-srpms/srpm-archive-index.json"
+              bundle/artifacts/mysql-backup-${SERIES}-gpl-sources/*
+            )
+            INC_TAR="bundle/artifacts/mysql-backup-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
+            if [ -f "${INC_TAR}" ]; then
+              FILES+=("${INC_TAR}")
             fi
           elif [ "${PRODUCT_TYPE}" = "nginx" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
