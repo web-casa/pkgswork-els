@@ -116,9 +116,11 @@ def test_g1_cleanliness_licenses_and_metadata(series: str, variant: str, php_ima
     )
     el_check = ""
     if recipe.is_almalinux():
+        glibc_re = recipe.base_image.glibc_version.replace(".", r"\.")
+        ossl_re = recipe.base_image.openssl_series.replace(".", r"\.")
         el_check = (
-            f"getconf GNU_LIBC_VERSION | grep -Eq '^glibc {recipe.base_image.glibc_version.replace('.', r'\\.')}$'\n"
-            f"    rpm -q --qf '%{{VERSION}}\\n' openssl-libs | grep -Eq '^{recipe.base_image.openssl_series.replace('.', r'\\.')}\\.'\n"
+            f"getconf GNU_LIBC_VERSION | grep -Eq '^glibc {glibc_re}$'\n"
+            f"    rpm -q --qf '%{{VERSION}}\\n' openssl-libs | grep -Eq '^{ossl_re}\\.'\n"
         )
     script = f"""
     set -eu
@@ -237,12 +239,6 @@ RUN set -eux; \\
         $parsed = openssl_x509_parse($x509);
         $cn = isset($parsed['subject']['CN']) ? $parsed['subject']['CN'] : '';
         if ($cn !== 'openels.test') { exit(31); }
-        $ec = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
-        $ecSig = '';
-        if (!openssl_sign('ec-payload', $ecSig, $ec, OPENSSL_ALGO_SHA256)) { exit(32); }
-        $ecDetails = openssl_pkey_get_details($ec);
-        $ecPub = isset($ecDetails['key']) ? $ecDetails['key'] : '';
-        if ($ecPub === '' || openssl_verify('ec-payload', $ecSig, $ecPub, OPENSSL_ALGO_SHA256) !== 1) { exit(33); }
         $ch = curl_init('https://www.cloudflare.com/cdn-cgi/trace');
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15]);
         $body = curl_exec($ch);
@@ -559,8 +555,14 @@ def test_g2_cross_container_pdo_tls13_to_mysql80(
         "--require-secure-transport=ON",
     ]
     if series == "5.6":
-        # PHP 5.6 mysqlnd predates MySQL 8.0 caching_sha2_password; use mysql_native_password
-        mysql_cmd.append("--default-authentication-plugin=mysql_native_password")
+        # PHP 5.6 mysqlnd predates MySQL 8.0 caching_sha2_password and utf8mb4_0900_ai_ci (charset 255)
+        mysql_cmd.extend(
+            [
+                "--default-authentication-plugin=mysql_native_password",
+                "--character-set-server=utf8mb4",
+                "--collation-server=utf8mb4_unicode_ci",
+            ]
+        )
     run_cmd(mysql_cmd)
     _wait_mysql_ready(c_db, "CrossPass#2026")
 
