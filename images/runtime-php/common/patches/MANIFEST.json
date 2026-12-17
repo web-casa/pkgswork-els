@@ -1,6 +1,23 @@
 {
   "schema_version": "1.0",
   "verified_date": "2026-12-15",
+  "php_5_6": {
+    "source_repo": "https://github.com/remicollet/php-src-security",
+    "source_branch": "PHP-5.6-security-backports-openssl11",
+    "source_commit": "4b327540305e4468802e752ed55db708277d9891",
+    "patches": [
+      {
+        "order": 1,
+        "file": "5.6/0001-mysqlnd-use-tls-any-client.patch",
+        "upstream_repo": "https://github.com/php/php-src",
+        "upstream_ref": "PHP-7.2",
+        "upstream_path": "main/streams/php_stream_transport.h",
+        "author": "Pkgs.Work ELS / OpenELS (backport of PHP 7.2 TLS_ANY behavior for mysqlnd)",
+        "license": "PHP-3.01",
+        "sha256": "73c66c80d124e15385a8b8538acc99d7ea286ff25787d6936954f3b499b5cb29"
+      }
+    ]
+  },
   "php_7_4": {
     "source_repo": "https://github.com/remicollet/php-src-security",
     "source_branch": "PHP-7.4-security-backports",

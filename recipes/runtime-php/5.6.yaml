@@ -39,7 +39,10 @@ upstream:
   backported_ghsa_count: 50
   backported_cve_count: 87
   openssl3_native: false
-  extra_patches: []
+  extra_patches:
+    - file: "5.6/0001-mysqlnd-use-tls-any-client.patch"
+      sha256: "73c66c80d124e15385a8b8538acc99d7ea286ff25787d6936954f3b499b5cb29"
+      source_url: "https://github.com/web-casa/pkgswork-els/blob/main/images/runtime-php/common/patches/5.6/0001-mysqlnd-use-tls-any-client.patch"
 licensing:
   primary_license: PHP-3.01
   helper_scripts_upstream: https://github.com/docker-library/php

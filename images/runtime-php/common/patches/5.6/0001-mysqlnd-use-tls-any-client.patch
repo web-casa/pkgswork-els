@@ -1,0 +1,22 @@
+From: Pkgs.Work ELS / OpenELS <https://github.com/web-casa/pkgswork-els>
+Subject: [PATCH] mysqlnd: negotiate TLS 1.2/1.3 via STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT
+
+In PHP 5.6, STREAM_CRYPTO_METHOD_TLS_CLIENT restricts OpenSSL to TLS 1.0 only
+(later changed in PHP 7.2 to match STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT), which
+prevents mysqlnd (pdo_mysql/mysqli/mysql) from negotiating TLS 1.2/1.3 with
+modern MySQL 5.7/8.0 servers. Switching mysqlnd_net.c to
+STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT uses SSLv23_client_method()/TLS_client_method()
+under EL8 OpenSSL 1.1.1k so TLS 1.2/1.3 negotiates cleanly while preserving
+fallback compatibility with legacy TLS peers.
+
+--- a/ext/mysqlnd/mysqlnd_net.c
++++ b/ext/mysqlnd/mysqlnd_net.c
+@@ -972,7 +972,7 @@
+ 	}
+ 
+ 	php_stream_context_set(net_stream, context);
+-	if (php_stream_xport_crypto_setup(net_stream, STREAM_CRYPTO_METHOD_TLS_CLIENT, NULL TSRMLS_CC) < 0 ||
++	if (php_stream_xport_crypto_setup(net_stream, STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT, NULL TSRMLS_CC) < 0 ||
+ 	    php_stream_xport_crypto_enable(net_stream, 1 TSRMLS_CC) < 0)
+ 	{
+ 		DBG_ERR("Cannot connect to MySQL by using SSL");

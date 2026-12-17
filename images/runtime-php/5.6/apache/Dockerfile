@@ -96,6 +96,8 @@ COPY --chmod=0755 5.6/scripts/docker-php-ext-enable /usr/local/bin/
 COPY --chmod=0755 5.6/scripts/apache2-foreground /usr/local/bin/
 COPY --chmod=0644 common/scripts/LICENSE.MIT /usr/share/doc/openels/DOCKER-SCRIPTS-LICENSE.MIT
 COPY --chmod=0644 common/SOURCE-OFFER.txt /usr/share/doc/openels/SOURCE-OFFER.txt
+COPY --chmod=0644 common/patches/5.6/ /tmp/openels-patches/5.6/
+COPY --chmod=0644 common/patches/MANIFEST.json /tmp/openels-patches/MANIFEST.json
 
 # 3. Compile temporary GNU Bison 2.7.1 (PHP 5.6 rejects EL8 bison 3.0.x) and build PHP 5.6 from pinned commit
 # hadolint ignore=DL3041
@@ -108,6 +110,7 @@ RUN set -eux; \
       readline-devel \
       sqlite-devel \
       zlib-devel \
+      patch \
       httpd-devel; \
     mkdir -p /tmp/bison27 /usr/src/php; \
     (curl --proto '=https' --tlsv1.2 --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 180 -fsSL \
@@ -130,6 +133,10 @@ RUN set -eux; \
     git fetch --depth 1 origin "4b327540305e4468802e752ed55db708277d9891"; \
     git checkout -q FETCH_HEAD; \
     test "$(git rev-parse HEAD)" = "4b327540305e4468802e752ed55db708277d9891"; \
+    echo "73c66c80d124e15385a8b8538acc99d7ea286ff25787d6936954f3b499b5cb29  /tmp/openels-patches/5.6/0001-mysqlnd-use-tls-any-client.patch" | sha256sum -c -; \
+    patch -p1 --batch --forward --fuzz=0 < "/tmp/openels-patches/5.6/0001-mysqlnd-use-tls-any-client.patch"; \
+    cp /tmp/openels-patches/MANIFEST.json /usr/share/doc/openels/PATCH-MANIFEST.json; \
+    rm -rf /tmp/openels-patches; \
     cp LICENSE /usr/share/doc/openels/PHP-LICENSE-3.01; \
     cp Zend/LICENSE /usr/share/doc/openels/ZEND-LICENSE; \
     cp NEWS /usr/share/doc/openels/UPSTREAM-NEWS; \
@@ -171,7 +178,7 @@ RUN set -eux; \
     cp -v php.ini-* "$PHP_INI_DIR/"; \
     cd /; \
     rm -rf /opt/bison27 /usr/src/php /tmp/pear ~/.pearrc; \
-    microdnf remove -y git-core httpd-devel; \
+    microdnf remove -y git-core patch httpd-devel; \
     microdnf clean all; \
     rm -rf /var/cache/dnf /var/cache/yum; \
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc 2\.28$'; \

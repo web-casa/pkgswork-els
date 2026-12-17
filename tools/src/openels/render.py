@@ -279,6 +279,11 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                         "(Apache configuration files live under /etc/httpd rather than Debian /etc/apache2)."
                     ),
                     (
+                        "Includes a 1-line SHA-256-locked mysqlnd compatibility patch (5.6/0001-mysqlnd-use-tls-any-client.patch) "
+                        "switching mysqlnd_net.c from STREAM_CRYPTO_METHOD_TLS_CLIENT (TLS 1.0 only in PHP 5.6) to "
+                        "STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT so pdo_mysql/mysqli negotiate TLS 1.2/1.3 cleanly with modern MySQL 5.7/8.0 servers."
+                    ),
+                    (
                         "Includes a PHP 5.6-compatible docker-php-ext-enable script that writes explicit .so suffixes "
                         "(required by PHP < 7.2) so `docker-php-ext-install mysql mysqli pdo_mysql opcache` works drop-in."
                     ),

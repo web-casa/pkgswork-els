@@ -102,6 +102,10 @@ COPY --chmod=0755 {{ recipe.series }}/scripts/apache2-foreground /usr/local/bin/
 {% endif %}
 COPY --chmod=0644 common/scripts/LICENSE.MIT /usr/share/doc/openels/DOCKER-SCRIPTS-LICENSE.MIT
 COPY --chmod=0644 common/SOURCE-OFFER.txt /usr/share/doc/openels/SOURCE-OFFER.txt
+{% if recipe.upstream.extra_patches %}
+COPY --chmod=0644 common/patches/{{ recipe.series }}/ /tmp/openels-patches/{{ recipe.series }}/
+COPY --chmod=0644 common/patches/MANIFEST.json /tmp/openels-patches/MANIFEST.json
+{% endif %}
 
 # 3. Compile temporary GNU Bison 2.7.1 (PHP 5.6 rejects EL8 bison 3.0.x) and build PHP {{ recipe.series }} from pinned commit
 # hadolint ignore=DL3041
@@ -113,7 +117,8 @@ RUN set -eux; \
       openssl-devel \
       readline-devel \
       sqlite-devel \
-      zlib-devel{% if variant == "apache" %} \
+      zlib-devel{% if recipe.upstream.extra_patches %} \
+      patch{% endif %}{% if variant == "apache" %} \
       httpd-devel{% endif %}; \
     mkdir -p /tmp/bison27 /usr/src/php; \
     (curl --proto '=https' --tlsv1.2 --retry 4 --retry-delay 2 --connect-timeout 20 --max-time 180 -fsSL \
@@ -136,6 +141,14 @@ RUN set -eux; \
     git fetch --depth 1 origin "{{ recipe.upstream.commit }}"; \
     git checkout -q FETCH_HEAD; \
     test "$(git rev-parse HEAD)" = "{{ recipe.upstream.commit }}"; \
+{% for p in recipe.upstream.extra_patches %}
+    echo "{{ p.sha256 }}  /tmp/openels-patches/{{ p.file }}" | sha256sum -c -; \
+    patch -p1 --batch --forward --fuzz=0 < "/tmp/openels-patches/{{ p.file }}"; \
+{% endfor %}
+{% if recipe.upstream.extra_patches %}
+    cp /tmp/openels-patches/MANIFEST.json /usr/share/doc/openels/PATCH-MANIFEST.json; \
+    rm -rf /tmp/openels-patches; \
+{% endif %}
     cp LICENSE /usr/share/doc/openels/PHP-LICENSE-3.01; \
     cp Zend/LICENSE /usr/share/doc/openels/ZEND-LICENSE; \
     cp NEWS /usr/share/doc/openels/UPSTREAM-NEWS; \
@@ -187,7 +200,7 @@ RUN set -eux; \
     cp -v php.ini-* "$PHP_INI_DIR/"; \
     cd /; \
     rm -rf /opt/bison27 /usr/src/php /tmp/pear ~/.pearrc; \
-    microdnf remove -y git-core{% if variant == "apache" %} httpd-devel{% endif %}; \
+    microdnf remove -y git-core{% if recipe.upstream.extra_patches %} patch{% endif %}{% if variant == "apache" %} httpd-devel{% endif %}; \
     microdnf clean all; \
     rm -rf /var/cache/dnf /var/cache/yum; \
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc {{ recipe.base_image.glibc_version | replace(".", "\\.") }}$'; \
