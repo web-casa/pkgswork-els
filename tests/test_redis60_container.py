@@ -30,6 +30,7 @@ def _wait_redis_ready(
     password: str | None = None,
     port: int = 6379,
     tls: bool = False,
+    cacert: str | None = None,
     timeout: int = 30,
 ) -> None:
     deadline = time.monotonic() + timeout
@@ -37,7 +38,9 @@ def _wait_redis_ready(
     while time.monotonic() < deadline:
         cmd = ["docker", "exec", container, "redis-cli", "-p", str(port)]
         if tls:
-            cmd.extend(["--tls", "--insecure"])
+            cmd.append("--tls")
+            if cacert:
+                cmd.extend(["--cacert", cacert])
         if password:
             cmd.extend(["-a", password, "--no-auth-warning"])
         cmd.append("PING")
@@ -322,6 +325,8 @@ def test_g3_custom_config_auth_nonroot_and_tls13_openssl35(
                 "1",
                 "-subj",
                 "/CN=localhost",
+                "-addext",
+                "subjectAltName=DNS:localhost,IP:127.0.0.1",
             ]
         )
         (cert_dir / "server.key").chmod(0o644)
@@ -352,7 +357,7 @@ def test_g3_custom_config_auth_nonroot_and_tls13_openssl35(
                 "TLSv1.3",
             ]
         )
-        _wait_redis_ready(c_tls, port=6380, tls=True)
+        _wait_redis_ready(c_tls, port=6380, tls=True, cacert="/certs/server.crt")
         pong = run_cmd(
             [
                 "docker",
@@ -362,7 +367,8 @@ def test_g3_custom_config_auth_nonroot_and_tls13_openssl35(
                 "-p",
                 "6380",
                 "--tls",
-                "--insecure",
+                "--cacert",
+                "/certs/server.crt",
                 "PING",
             ]
         ).stdout.strip()
