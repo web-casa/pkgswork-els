@@ -101,7 +101,7 @@ COPY --chmod=0644 common/SOURCE-OFFER.txt /usr/share/doc/openels/SOURCE-OFFER.tx
 # hadolint ignore=DL3041
 RUN set -eux; \
     microdnf install -y --setopt=install_weak_deps=0 --nodocs \
-      git \
+      git-core \
       libcurl-devel \
       libxml2-devel \
       openssl-devel \
@@ -171,7 +171,7 @@ RUN set -eux; \
     cp -v php.ini-* "$PHP_INI_DIR/"; \
     cd /; \
     rm -rf /opt/bison27 /usr/src/php /tmp/pear ~/.pearrc; \
-    microdnf remove -y git httpd-devel; \
+    microdnf remove -y git-core httpd-devel; \
     microdnf clean all; \
     rm -rf /var/cache/dnf /var/cache/yum; \
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc 2\.28$'; \
