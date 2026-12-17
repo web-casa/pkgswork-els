@@ -7,11 +7,12 @@
 
 ---
 
-## Active Production Stacks (11 Series)
+## Active Production Stacks (12 Series)
 
 | Stack | Floating Tags | Immutable Tags (Recommended for Prod) | Upstream Security Source | Architectures |
 | --- | --- | --- | --- | --- |
 | **MySQL 8.0** *(compatible)* | `ghcr.io/web-casa/mysql-compat:8.0`<br>`ghcr.io/web-casa/mysql-compat:8.0-ubuntu24.04` | `ghcr.io/web-casa/mysql-compat:8.0.46-ubuntu24.04.6-r2` | Canonical Ubuntu 24.04 LTS (`noble/main`, Standard Support through `2029-05`) | `linux/amd64`, `linux/arm64` |
+| **MySQL 5.7** *(compatible, Percona public source)* | `ghcr.io/web-casa/mysql-compat:5.7`<br>`ghcr.io/web-casa/mysql-compat:5.7.44` | `ghcr.io/web-casa/mysql-compat:5.7.44-60-el8-r1` | Percona Server 5.7 Post-EOL Public Source (`Percona-Server-5.7.44-60` quarterly GitHub tag on AlmaLinux 8 minimal, OpenSSL `1.1.1k`) | `linux/amd64` |
 | **PostgreSQL 13** *(compatible)* | `ghcr.io/web-casa/postgres-compat:13`<br>`ghcr.io/web-casa/postgres-compat:13.23` | `ghcr.io/web-casa/postgres-compat:13.23-11.el9_9-r1` | AlmaLinux 9 Full-Life `appstream` RPM (`postgresql-13.23-11.el9_9`, through `2032-05-31`, OpenSSL `3.5.x`) | `linux/amd64`, `linux/arm64` |
 | **PostgreSQL 12** *(compatible, EL8)* | `ghcr.io/web-casa/postgres-compat:12`<br>`ghcr.io/web-casa/postgres-compat:12.22` | `ghcr.io/web-casa/postgres-compat:12.22-13.module_el8.10.0-4399-a5f6e026-r1` | AlmaLinux 8 Full-Life `postgresql:12` module stream (`postgresql-12.22-13.module_el8.10.0+4399+a5f6e026`, through `2029-05-31`, OpenSSL `1.1.1k`) | `linux/amd64`, `linux/arm64` |
 | **Redis 6.2** *(BSD-3-Clause, EL9)* | `ghcr.io/web-casa/redis-compat:6.2`<br>`ghcr.io/web-casa/redis-compat:6.2-el9` | `ghcr.io/web-casa/redis-compat:6.2.24-2.el9_9-r1` | AlmaLinux 9 Full-Life `appstream` RPM (`redis-6.2.24-2.el9_9`, through `2032-05-31`, OpenSSL `3.5.x`) | `linux/amd64`, `linux/arm64` |
@@ -62,6 +63,11 @@ gh attestation verify "oci://ghcr.io/web-casa/mysql-compat@sha256:<DIGEST>" \
   - `max_binlog_size`: `100M` (Ubuntu default) vs `1024M` (official)
   - `myisam_recover_options`: `BACKUP` (Ubuntu default) vs `OFF` (official)
   - Disabled `ndbcluster`/`ndbinfo` plugins are not compiled in Ubuntu's package.
+
+### MySQL 5.7 (`ghcr.io/web-casa/mysql-compat:5.7`)
+- **Drop-in tested against official `mysql:5.7.44` (`linux/amd64` v1)**: Compiled from verified public GitHub tags of `percona/percona-server` (`Percona-Server-5.7.44-60`, commit `2b0a7f32ac4a42ed348e0ab7f5b436726a87a292`) + Boost `1.59.0` on AlmaLinux 8 minimal. Fixed `UID/GID 999:999`, `setpriv` privilege drop, `/etc/mysql/conf.d/` highest override priority, all 8 official `MYSQL_*` env vars, all 6 `/docker-entrypoint-initdb.d/` formats, standard MySQL 5.7 storage engines (InnoDB/XtraDB, MyISAM, Memory, CSV, Archive, Blackhole, Partition + X Plugin; TokuDB and RocksDB disabled).
+- **Quarterly Source Lag Disclosure**: Percona publishes Post-EOL 5.7 source code to GitHub quarterly after its commercial subscription binaries; public source tags may trail commercial releases by up to ~1 quarter. Run `openels watch --target mysql` for live commercial lag metrics. OpenVEX marks only the 7 explicitly enumerated CVEs in Percona 5.7.44-49..60 release notes as `fixed` (while 74 `Bug#`/`PS-*` fixes are tracked separately).
+- **Safety Guards & Cryptographic Boundary**: Unconditional reverse MySQL 8.0+ data-dictionary guard blocks starting against any data directory containing `mysql.ibd` or 8.0 doublewrite files (no bypass flag). Foreign-UID datadirs (e.g. Oracle UID 27) are protected unless `OPENELS_CHOWN_EXISTING_DATADIR=1`. Linked against AlmaLinux 8 maintained OpenSSL `1.1.1k` with `tls_version = TLSv1.2,TLSv1.3` default (classical TLS 1.2/1.3 only; no NIST ML-KEM/ML-DSA PQC algorithms). Every release immutably archives Percona 5.7 source, Boost 1.59.0, and 100% of installed EL8 Copyleft SRPMs (reusing `srpms-almalinux8-771e3223b490`).
 
 ### PostgreSQL 13 & 12 (`ghcr.io/web-casa/postgres-compat:{13,12}`)
 - **Drop-in tested against `postgres:13` and `postgres:12`**: Fixed `UID/GID 999:999` (avoiding AlmaLinux default `UID 26` conflicts), `PGDATA=/var/lib/postgresql/data`, `postgresql-contrib` (`pg_stat_statements`, `pgcrypto`, `uuid-ossp`, `pg_trgm`, `hstore`), and full `/docker-entrypoint-initdb.d/` support.

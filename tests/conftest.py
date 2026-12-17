@@ -107,6 +107,20 @@ def mysql80_image() -> str:
 
 
 @pytest.fixture(scope="session")
+def mysql57_image() -> str:
+    override = os.environ.get("OPENELS_MYSQL57_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/mysql-compat:5.7"
+    run_cmd(
+        ["docker", "build", "-f", "mysql/5.7/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=3600,
+    )
+    return tag
+
+
+@pytest.fixture(scope="session")
 def php_image_resolver():
     """Return a cached resolver get_image(series, variant) honoring CI env overrides."""
     built: dict[tuple[str, str], str] = {}

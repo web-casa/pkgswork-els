@@ -21,17 +21,21 @@ import httpx
 from openels.models import (
     ALLOWED_ALMALINUX_REPO_HOSTS,
     ALLOWED_DEBIAN_SOURCE_HOSTS,
+    ALLOWED_PERCONA_ARCHIVE_HOSTS,
     ALLOWED_UBUNTU_SOURCE_HOSTS,
+    SAFE_FILENAME_RE,
     SAFE_TAG_RE,
     SHA256_HEX_RE,
     AlmalinuxBaseImageSpec,
     AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
+    PerconaMysqlUpstreamSpec,
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
     atomic_write_text,
+    has_almalinux_base_image,
     is_almalinux_recipe,
     validate_strict_https_url,
 )
@@ -761,13 +765,77 @@ def _fetch_verified_rpm_primary_packages(
     return parse_primary_xml(xml_bytes)
 
 
+def verify_percona_mysql_sources(
+    recipe: MysqlRecipe,
+    out_dir: Path | None = None,
+    download: bool = False,
+) -> dict[str, str]:
+    """Verify reachability or download + SHA-256 verify Percona Server source & Boost archives."""
+    if not recipe.is_percona_source():
+        raise ValueError("verify_percona_mysql_sources requires a Percona-source MysqlRecipe")
+    assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+    archives = [recipe.upstream.source_archive, recipe.upstream.boost_archive]
+    results: dict[str, str] = {}
+    with httpx.Client(timeout=180.0, follow_redirects=False) as client:
+        if not download:
+            for arc in archives:
+                r = _request_with_safe_redirects(client, "HEAD", arc.url, ALLOWED_PERCONA_ARCHIVE_HOSTS)
+                if r.status_code == 405:
+                    with _stream_with_safe_redirects(client, arc.url, ALLOWED_PERCONA_ARCHIVE_HOSTS) as rg:
+                        rg.raise_for_status()
+                        results[arc.filename] = (
+                            f"HTTP {rg.status_code} ({rg.headers.get('content-length', 'unknown')} bytes)"
+                        )
+                else:
+                    r.raise_for_status()
+                    results[arc.filename] = (
+                        f"HTTP {r.status_code} ({r.headers.get('content-length', 'unknown')} bytes)"
+                    )
+            return results
+
+        if out_dir is None:
+            raise ValueError("out_dir is required when download=True")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        resolved_out = out_dir.resolve()
+        staged_files: dict[str, tuple[Path, Path]] = {}
+        try:
+            for arc in archives:
+                if not SAFE_FILENAME_RE.match(arc.filename) or "/" in arc.filename or "\\" in arc.filename or ".." in arc.filename:
+                    raise ValueError(f"Unsafe archive filename rejected: {arc.filename!r}")
+                validate_strict_https_url(arc.url, ALLOWED_PERCONA_ARCHIVE_HOSTS, "Percona source archive URL")
+                dest = (resolved_out / arc.filename).resolve()
+                if not dest.is_relative_to(resolved_out) or dest.parent != resolved_out:
+                    raise ValueError(f"Destination path {dest} escapes output directory {resolved_out}")
+                tmp_path, actual_sha = _download_file_to_staged(
+                    client, arc.url, dest, arc.filename, ALLOWED_PERCONA_ARCHIVE_HOSTS
+                )
+                staged_files[arc.filename] = (tmp_path, dest)
+                if actual_sha != arc.sha256:
+                    raise RuntimeError(
+                        f"Pinned archive SHA256 mismatch for {arc.filename}: "
+                        f"expected {arc.sha256}, got {actual_sha}"
+                    )
+                results[arc.filename] = actual_sha
+
+            for _, (tmp_path, dest) in staged_files.items():
+                os.replace(tmp_path, dest)
+
+            sums_lines = [f"{results[name]}  {name}" for name in sorted(results)]
+            atomic_write_text(out_dir / "SHA256SUMS", "\n".join(sums_lines) + "\n")
+            return results
+        except Exception:
+            for _, (tmp_path, _) in staged_files.items():
+                tmp_path.unlink(missing_ok=True)
+            raise
+
+
 def _prepare_almalinux_keyring(
     client: httpx.Client,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | MysqlRecipe,
     tmp_dir: Path,
 ) -> Path:
-    if not is_almalinux_recipe(recipe):
-        raise ValueError(f"_prepare_almalinux_keyring requires an AlmaLinux recipe, got {recipe.product_type!r}")
+    if not has_almalinux_base_image(recipe):
+        raise ValueError(f"_prepare_almalinux_keyring requires an AlmaLinux-backed recipe, got {recipe.product_type!r}")
     assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
     r_key = _request_with_safe_redirects(
         client, "GET", recipe.base_image.gpg_key_url, ALLOWED_ALMALINUX_REPO_HOSTS
@@ -960,7 +1028,7 @@ def _build_deterministic_tar(src_files: list[tuple[str, Path]], out_tar: Path) -
 
 def archive_almalinux_copyleft_srpms(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | MysqlRecipe,
     image_copyleft_srpms: set[str],
     base_copyleft_srpms: set[str],
     out_dir: Path,
@@ -979,8 +1047,8 @@ def archive_almalinux_copyleft_srpms(
       - Every single Copyleft SRPM in `image_copyleft_srpms` MUST resolve to a GPG-signed vault
         Source entry and verified SHA-256 (fail-closed if any SRPM is missing).
     """
-    if not is_almalinux_recipe(recipe):
-        raise ValueError(f"archive_almalinux_copyleft_srpms requires an AlmaLinux recipe, got {recipe.product_type!r}")
+    if not has_almalinux_base_image(recipe):
+        raise ValueError(f"archive_almalinux_copyleft_srpms requires an AlmaLinux-backed recipe, got {recipe.product_type!r}")
     assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
     if not SAFE_TAG_RE.match(app_release_tag) or "/" in app_release_tag or ".." in app_release_tag:
         raise ValueError(f"Invalid app_release_tag (must match SAFE_TAG_RE): {app_release_tag!r}")

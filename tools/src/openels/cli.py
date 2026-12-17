@@ -13,11 +13,13 @@ from openels.models import (
     AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
+    PerconaMysqlUpstreamSpec,
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
     RuntimePhpRecipe,
     atomic_write_text,
+    has_almalinux_base_image,
     is_almalinux_recipe,
     load_all_recipes,
     load_recipe,
@@ -39,11 +41,14 @@ from openels.verify_source import (
     verify_almalinux_sources,
     verify_debian_sources,
     verify_mysql_sources,
+    verify_percona_mysql_sources,
 )
 from openels.watch import (
     AlmalinuxWatchResult,
     BaseWatchReport,
     DebianWatchResult,
+    MysqlWatchResult,
+    PerconaMysqlWatchResult,
     WatchReport,
     apply_base_report,
     apply_watch_report,
@@ -169,23 +174,46 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
         wdata = WatchReport.model_validate(json.loads(Path(args.watch_report).read_text(encoding="utf-8")))
         matched = False
         if isinstance(recipe, MysqlRecipe):
-            for m in wdata.mysql:
-                if m.series == recipe.series:
-                    matched = True
-                    if (
-                        m.current_version != recipe.upstream.package_version
-                        or m.evaluated_version != recipe.upstream.package_version
-                    ):
-                        raise ValueError(
-                            f"Refusing OpenVEX generation for mysql/{recipe.series}: watch report "
-                            f"evaluated_version={m.evaluated_version!r} / current_version={m.current_version!r} "
-                            f"does not match recipe package_version={recipe.upstream.package_version!r}. "
-                            "Run `openels watch --pinned` to anchor VEX strictly to the built recipe."
-                        )
-                    vuln_ids.extend(m.post_eol_cves)
-                    verified_fixed_ids.update(m.verified_fixed_cves)
-                    not_affected_ids.update(m.not_affected_cves)
-                    advisory_details.update(m.canonical_cve_cross_check)
+            if recipe.is_percona_source():
+                assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+                for m_p in wdata.mysql:
+                    if not isinstance(m_p, PerconaMysqlWatchResult):
+                        continue
+                    if m_p.series == recipe.series:
+                        matched = True
+                        if (
+                            m_p.current_commit != recipe.upstream.commit
+                            or m_p.evaluated_commit != recipe.upstream.commit
+                        ):
+                            raise ValueError(
+                                f"Refusing OpenVEX generation for mysql/{recipe.series}: watch report "
+                                f"evaluated_commit={m_p.evaluated_commit!r} / current_commit={m_p.current_commit!r} "
+                                f"does not match recipe commit={recipe.upstream.commit!r}. "
+                                "Run `openels watch --pinned` to anchor VEX strictly to the built recipe."
+                            )
+                        vuln_ids.extend(m_p.explicit_cve_ids)
+                        verified_fixed_ids.update(m_p.verified_fixed_cves)
+                        advisory_details.update(m_p.advisory_details)
+            else:
+                for m in wdata.mysql:
+                    if not isinstance(m, MysqlWatchResult):
+                        continue
+                    if m.series == recipe.series:
+                        matched = True
+                        if (
+                            m.current_version != recipe.upstream.package_version
+                            or m.evaluated_version != recipe.upstream.package_version
+                        ):
+                            raise ValueError(
+                                f"Refusing OpenVEX generation for mysql/{recipe.series}: watch report "
+                                f"evaluated_version={m.evaluated_version!r} / current_version={m.current_version!r} "
+                                f"does not match recipe package_version={recipe.upstream.package_version!r}. "
+                                "Run `openels watch --pinned` to anchor VEX strictly to the built recipe."
+                            )
+                        vuln_ids.extend(m.post_eol_cves)
+                        verified_fixed_ids.update(m.verified_fixed_cves)
+                        not_affected_ids.update(m.not_affected_cves)
+                        advisory_details.update(m.canonical_cve_cross_check)
         elif isinstance(recipe, NginxRecipe):
             for n in wdata.nginx:
                 if n.series == recipe.series:
@@ -354,8 +382,8 @@ def _cmd_gpl_manifest(args: argparse.Namespace) -> int:
         _parse_sha256sums(Path(args.primary_sha256sums)) if args.primary_sha256sums else None
     )
 
-    if is_almalinux_recipe(recipe):
-        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe))
+    if has_almalinux_base_image(recipe):
+        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, MysqlRecipe))
         if args.rpm_tsv:
             rpm_packages = parse_rpm_inspection_tsv(Path(args.rpm_tsv).read_text(encoding="utf-8"))
         elif args.image_local_tag:
@@ -416,9 +444,9 @@ def _cmd_archive_srpms(args: argparse.Namespace) -> int:
     if not SAFE_TAG_RE.match(args.app_release_tag) or "/" in args.app_release_tag or ".." in args.app_release_tag:
         raise ValueError(f"Invalid --app-release-tag (must match SAFE_TAG_RE): {args.app_release_tag!r}")
     recipe = load_recipe(Path(args.recipe))
-    if not is_almalinux_recipe(recipe):
-        raise ValueError(f"archive-srpms supports AlmaLinux RPM recipes only, got {recipe.product_type!r}")
-    assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe))
+    if not has_almalinux_base_image(recipe):
+        raise ValueError(f"archive-srpms supports AlmaLinux-backed recipes only, got {recipe.product_type!r}")
+    assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, MysqlRecipe))
     assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
 
     img_pkgs = []
@@ -465,7 +493,13 @@ def _cmd_archive_srpms(args: argparse.Namespace) -> int:
 
 def _cmd_verify_source(args: argparse.Namespace) -> int:
     recipe = load_recipe(Path(args.recipe))
-    if isinstance(recipe, (MysqlRecipe, NginxRecipe)):
+    if isinstance(recipe, MysqlRecipe) and recipe.is_percona_source():
+        results = verify_percona_mysql_sources(
+            recipe=recipe,
+            out_dir=Path(args.out_dir) if args.out_dir else None,
+            download=args.download,
+        )
+    elif isinstance(recipe, (MysqlRecipe, NginxRecipe)):
         results = verify_mysql_sources(
             recipe=recipe,
             out_dir=Path(args.out_dir) if args.out_dir else None,

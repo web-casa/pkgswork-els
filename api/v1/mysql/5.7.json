@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "slug": "mysql-5.7",
+  "product_type": "mysql",
+  "series": "5.7",
+  "recipe": "recipes/mysql/5.7.yaml",
+  "repository": "ghcr.io/web-casa/mysql-compat",
+  "architectures": [
+    "linux/amd64"
+  ],
+  "tags": {
+    "immutable": "5.7.44-60-el8-r1",
+    "floating": [
+      "5.7",
+      "5.7.44"
+    ]
+  },
+  "builder_image": {
+    "repository": "docker.io/library/almalinux",
+    "tag": "8",
+    "digest": "sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342"
+  },
+  "base_image": {
+    "repository": "docker.io/library/almalinux",
+    "tag": "8-minimal",
+    "digest": "sha256:771e3223b49005328247f22e21f41164dab2f5c3f80ba06f6f970cfd0fb3691a",
+    "el_major": 8,
+    "el_minor": "8.10",
+    "glibc_version": "2.28",
+    "openssl_series": "1.1",
+    "gpg_key_url": "https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-8",
+    "gpg_key_fingerprint": "BC5EDDCADF502C077F1582882AE81E8ACED7258B"
+  },
+  "upstream": {
+    "provider": "Percona Server 5.7 Post-EOL Public Source (Quarterly GitHub Tag)",
+    "maintenance_tier": "community_post_eol_source",
+    "maintenance_note": "Source-compiled from verified public Percona-Server-5.7.44-60 GitHub tag on AlmaLinux 8 minimal (EL8 OpenSSL 1.1.1k, classical TLS 1.2/1.3 only, no PQC). Percona publishes Post-EOL 5.7 source code quarterly after commercial binaries so public source tags may trail paid commercial releases by up to ~1 quarter.",
+    "repository": "https://github.com/percona/percona-server",
+    "release_notes_index_url": "https://docs.percona.com/percona-server/5.7/release-notes/release-notes_index.html",
+    "tag": "Percona-Server-5.7.44-60",
+    "commit": "2b0a7f32ac4a42ed348e0ab7f5b436726a87a292",
+    "tag_date": "2026-09-29T10:56:23Z",
+    "percona_version": "5.7.44-60",
+    "upstream_base_version": "5.7.44",
+    "eol_baseline_version": "5.7.44-48",
+    "source_archive": {
+      "filename": "percona-server-5.7.44-60.tar.gz",
+      "url": "https://github.com/percona/percona-server/archive/2b0a7f32ac4a42ed348e0ab7f5b436726a87a292.tar.gz",
+      "sha256": "fb0e6c08a8fadb50c079f29c928f4135583aeb68ff3f466d3a6afaffa54844a2"
+    },
+    "boost_archive": {
+      "filename": "boost_1_59_0.tar.gz",
+      "url": "https://archives.boost.io/release/1.59.0/source/boost_1_59_0.tar.gz",
+      "sha256": "47f11c8844e579d02691a607fbd32540104a9ac7a2534a8ddaef50daf502baac"
+    },
+    "post_eol_release_count": 12,
+    "explicit_cve_ids": [
+      "CVE-2023-38545",
+      "CVE-2023-5363",
+      "CVE-2023-6129",
+      "CVE-2024-0853",
+      "CVE-2024-20963",
+      "CVE-2024-5535",
+      "CVE-2024-7264"
+    ],
+    "post_eol_cve_count": 7,
+    "tracked_bug_fix_count": 74
+  },
+  "deduplicated_base_srpm_release_tag": "srpms-almalinux8-771e3223b490",
+  "known_limitations": [
+    "Built strictly from verified public GitHub source tags in percona/percona-server, which Percona publishes quarterly after commercial Post-EOL subscription binaries. Commercial releases may be ahead by up to ~1 quarter (run `openels watch --target mysql` to check live commercial lag); no SLA parity with paid Percona Post-EOL subscriptions is implied.",
+    "Compiled with TokuDB and RocksDB disabled (-DWITHOUT_TOKUDB=1 -DWITH_ROCKSDB=0) to preserve 1:1 standard MySQL 5.7 storage engine parity (InnoDB/XtraDB, MyISAM, Memory, CSV, Archive, Blackhole, Partition, plus X Plugin). Formal v1 production channel targets linux/amd64 only.",
+    "Linked against AlmaLinux 8.10 system OpenSSL 1.1.x (classical TLS 1.2/1.3 only; default container config sets tls_version=TLSv1.2,TLSv1.3 to disable deprecated TLS 1.0/1.1; does not include NIST ML-KEM/ML-DSA post-quantum algorithms).",
+    "Includes an unconditional reverse MySQL 8.0+ data-dictionary guard: refuses to start against any data directory containing mysql.ibd or 8.0 doublewrite files to prevent accidental corruption."
+  ],
+  "licensing": {
+    "primary_license": "GPL-2.0-only",
+    "entrypoint_upstream": "https://github.com/docker-library/mysql",
+    "entrypoint_commit": "4fc9c40422deb8748321f1a84ed1482881e681f6",
+    "written_offer_years": 3
+  },
+  "disclaimer": "Independent community build of publicly available Percona Server for MySQL 5.7 post-EOL source code; not affiliated with or endorsed by Percona, Oracle, AlmaLinux OS Foundation, or Red Hat, Inc."
+}

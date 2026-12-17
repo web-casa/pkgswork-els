@@ -10,6 +10,7 @@ on:
         type: choice
         options:
           - all
+          - mysql-5.7
           - mysql-8.0
           - nginx-1.24
           - redis-6.2
@@ -55,8 +56,10 @@ jobs:
       packages: read
     outputs:
       has_work: ${{ steps.plan.outputs.has_work }}
+      has_arm64_work: ${{ steps.plan.outputs.has_arm64_work }}
       build_matrix: ${{ steps.plan.outputs.build_matrix }}
       series_matrix: ${{ steps.plan.outputs.series_matrix }}
+      arm64_series_matrix: ${{ steps.plan.outputs.arm64_series_matrix }}
       source_date_epoch: ${{ steps.plan.outputs.source_date_epoch }}
     steps:
       - name: Enforce refs/heads/main release boundary
@@ -167,7 +170,13 @@ jobs:
                           print(f"SKIP existing published immutable tag: {repo}:{imm} (Release {rel_tag})")
                           continue
                       raise SystemExit(f"ERROR: Immutable tag {repo}:{imm} already exists! Bump revision.")
-                  for arch, platform, runner in arch_runners:
+                  selected_arches = [
+                      (arch, platform, runner)
+                      for arch, platform, runner in arch_runners
+                      if platform in recipe.architectures
+                  ]
+                  ctx_dir = "images" if recipe.is_percona_source() else f"images/mysql/{recipe.series}"
+                  for arch, platform, runner in selected_arches:
                       build_include.append({
                           "series_id": series_id,
                           "target": f"{series_id}-standard",
@@ -175,7 +184,7 @@ jobs:
                           "arch": arch,
                           "platform": platform,
                           "runner": runner,
-                          "context": f"images/mysql/{recipe.series}",
+                          "context": ctx_dir,
                           "dockerfile": f"images/mysql/{recipe.series}/Dockerfile",
                       })
                   series_include.append({
@@ -185,9 +194,14 @@ jobs:
                       "recipe_path": rel_recipe,
                       "repo": repo,
                       "variants_csv": "standard",
+                      "architectures_csv": ",".join(a for a, _, _ in selected_arches),
                       "release_tag": f"mysql-{imm}",
-                      "release_title": f"OpenELS MySQL {recipe.series} Compat {imm}",
-                      "base_srpm_release_tag": "",
+                      "release_title": (
+                          f"OpenELS MySQL {recipe.series} Compat (Percona Public Source) {imm}"
+                          if recipe.is_percona_source()
+                          else f"OpenELS MySQL {recipe.series} Compat {imm}"
+                      ),
+                      "base_srpm_release_tag": recipe.base_srpm_release_tag() if recipe.is_percona_source() else "",
                       "immutable_map_json": json.dumps({"standard": imm}),
                       "floating_map_json": json.dumps({"standard": recipe.tags.floating}),
                   })
@@ -410,12 +424,20 @@ jobs:
           if not matched_any_recipe:
               raise SystemExit(f"ERROR: Stack input {stack!r} did not match any committed OpenELS recipe!")
 
+          for s_item in series_include:
+              s_item.setdefault("architectures_csv", "amd64,arm64")
+          arm64_series_include = [
+              s_item for s_item in series_include if "arm64" in s_item["architectures_csv"].split(",")
+          ]
+
           out = Path(os.environ["GITHUB_OUTPUT"])
           with out.open("a", encoding="utf-8") as fh:
               fh.write(f"has_work={'true' if build_include else 'false'}\n")
+              fh.write(f"has_arm64_work={'true' if arm64_series_include else 'false'}\n")
               fh.write(f"build_matrix={json.dumps({'include': build_include}, separators=(',', ':'))}\n")
               fh.write(f"series_matrix={json.dumps({'include': series_include}, separators=(',', ':'))}\n")
-          print(f"Planned {len(build_include)} per-arch builds across {len(series_include)} series: {[s['series_id'] + '(' + s['variants_csv'] + ')' for s in series_include]}")
+              fh.write(f"arm64_series_matrix={json.dumps({'include': arm64_series_include}, separators=(',', ':'))}\n")
+          print(f"Planned {len(build_include)} per-arch builds across {len(series_include)} series: {[s['series_id'] + '(' + s['variants_csv'] + ':' + s['architectures_csv'] + ')' for s in series_include]}")
           PY
           echo "source_date_epoch=$(git log -1 --pretty=%ct)" >> "${GITHUB_OUTPUT}"
 
@@ -555,11 +577,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Assemble multi-arch OCI index per variant (zero repo code)
+      - name: Assemble OCI index/manifest per variant (zero repo code)
         env:
           SERIES_ID: ${{ matrix.series_id }}
           REPO: ${{ matrix.repo }}
           VARIANTS_CSV: ${{ matrix.variants_csv }}
+          ARCHES_CSV: ${{ matrix.architectures_csv }}
         run: |
           set -eu
           mkdir -p assembled
@@ -572,11 +595,14 @@ jobs:
           repo = os.environ["REPO"]
           cand = f"candidate-{os.environ['GITHUB_RUN_ID']}"
           variants = [v for v in os.environ["VARIANTS_CSV"].split(",") if v]
+          arches = [a for a in os.environ["ARCHES_CSV"].split(",") if a]
+          if not arches:
+              raise RuntimeError(f"Empty ARCHES_CSV for {series_id}")
           digests = {}
           per_arch = {}
 
           expected_digest_files = {
-              f"{series_id}-{v}_{a}.digest" for v in variants for a in ("amd64", "arm64")
+              f"{series_id}-{v}_{a}.digest" for v in variants for a in arches
           }
           actual_digest_files = {p.name for p in Path("digests").glob("*.digest")}
           if actual_digest_files != expected_digest_files:
@@ -587,14 +613,18 @@ jobs:
 
           for v in variants:
               target = f"{series_id}-{v}"
-              d_amd = Path(f"digests/{target}_amd64.digest").read_text().strip()
-              d_arm = Path(f"digests/{target}_arm64.digest").read_text().strip()
-              if not digest_re.match(d_amd) or not digest_re.match(d_arm):
-                  raise RuntimeError(f"Invalid per-arch digest for {target}: amd64={d_amd!r}, arm64={d_arm!r}")
+              arch_digests = {}
+              source_refs = []
+              for a in arches:
+                  d_val = Path(f"digests/{target}_{a}.digest").read_text().strip()
+                  if not digest_re.match(d_val):
+                      raise RuntimeError(f"Invalid per-arch digest for {target}/{a}: {d_val!r}")
+                  arch_digests[a] = d_val
+                  source_refs.append(f"{repo}@{d_val}")
               cand_tag = f"{repo}:{cand}-{target}"
               for attempt in range(1, 5):
                   cp = subprocess.run(
-                      ["docker", "buildx", "imagetools", "create", "-t", cand_tag, f"{repo}@{d_amd}", f"{repo}@{d_arm}"],
+                      ["docker", "buildx", "imagetools", "create", "-t", cand_tag, *source_refs],
                       capture_output=True,
                       text=True,
                   )
@@ -620,8 +650,8 @@ jobs:
               if not idx:
                   raise RuntimeError(f"Failed to inspect assembled manifest {cand_tag}: {p.stderr}")
               digests[v] = idx
-              per_arch[v] = {"amd64": d_amd, "arm64": d_arm}
-              print(f"Assembled {target} -> {idx} (amd64={d_amd}, arm64={d_arm})")
+              per_arch[v] = arch_digests
+              print(f"Assembled {target} -> {idx} ({arch_digests})")
 
           Path("assembled/digests.json").write_text(json.dumps(digests, indent=2) + "\n")
           Path("assembled/per-arch-digests.json").write_text(json.dumps(per_arch, indent=2) + "\n")
@@ -783,34 +813,80 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "amd64"
-            OPENELS_MYSQL80_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_mysql80_container.py
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              OPENELS_MYSQL57_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_mysql57_container.py
 
-            # Download & GPG-verify Ubuntu GPLv2 corresponding source archives BEFORE signing job (least privilege)
-            uv run --project tools openels verify-source \
-              --recipe "${RECIPE_PATH}" \
-              --out-dir "bundle/artifacts/mysql-${SERIES}-gpl-sources" \
-              --download \
-              --require-gpg
+              # Download & SHA-256 verify Percona public source tarball + Boost archive BEFORE signing job
+              uv run --project tools openels verify-source \
+                --recipe "${RECIPE_PATH}" \
+                --out-dir "bundle/artifacts/mysql-${SERIES}-gpl-sources" \
+                --download
 
-            trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
-              --format json -o "bundle/artifacts/mysql-${SERIES}.trivy.json" "${LOCAL_TAG}"
-            syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/mysql-${SERIES}.syft.spdx.json"
-            uv run --project tools openels sbom-vex \
-              --recipe "${RECIPE_PATH}" \
-              --image-ref "${REPO}:${IMM}" \
-              --image-digest "${DIG}" \
-              --syft-spdx "bundle/artifacts/mysql-${SERIES}.syft.spdx.json" \
-              --watch-report bundle/watch-snapshot.json \
-              --out-spdx "bundle/artifacts/mysql-${SERIES}.spdx.json" \
-              --out-vex "bundle/artifacts/mysql-${SERIES}.openvex.json"
-            uv run --project tools openels gpl-manifest \
-              --repo-root . \
-              --recipe "${RECIPE_PATH}" \
-              --image-ref "${REPO}:${IMM}" \
-              --image-digest "${DIG}" \
-              --image-local-tag "${LOCAL_TAG}" \
-              --primary-sha256sums "bundle/artifacts/mysql-${SERIES}-gpl-sources/SHA256SUMS" \
-              --out "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
+              BASE_IMAGE_REF="$(uv run --project tools python -c "from pathlib import Path; from openels.models import load_recipe; r=load_recipe(Path('${RECIPE_PATH}')); print(f'{r.base_image.repository}:{r.base_image.tag}@{r.base_image.digest}')")"
+              docker_pull_retry "${BASE_IMAGE_REF}"
+
+              ARCH_ARGS=(
+                --recipe "${RECIPE_PATH}"
+                --image-local-tag "${LOCAL_TAG}"
+                --app-release-tag "${REL_TAG}"
+                --out-dir "bundle/artifacts/mysql-${SERIES}-srpms"
+              )
+              if [ -f bundle/existing-base-srpm-index.json ]; then
+                ARCH_ARGS+=(--existing-base-index bundle/existing-base-srpm-index.json)
+              fi
+              uv run --project tools openels archive-srpms "${ARCH_ARGS[@]}"
+
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "bundle/artifacts/mysql-${SERIES}.trivy.json" "${LOCAL_TAG}"
+              syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/mysql-${SERIES}.syft.spdx.json"
+              uv run --project tools openels sbom-vex \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --syft-spdx "bundle/artifacts/mysql-${SERIES}.syft.spdx.json" \
+                --watch-report bundle/watch-snapshot.json \
+                --out-spdx "bundle/artifacts/mysql-${SERIES}.spdx.json" \
+                --out-vex "bundle/artifacts/mysql-${SERIES}.openvex.json"
+              uv run --project tools openels gpl-manifest \
+                --repo-root . \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --image-local-tag "${LOCAL_TAG}" \
+                --primary-sha256sums "bundle/artifacts/mysql-${SERIES}-gpl-sources/SHA256SUMS" \
+                --srpm-archive-index "bundle/artifacts/mysql-${SERIES}-srpms/srpm-archive-index.json" \
+                --require-complete-archive \
+                --out "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
+            else
+              OPENELS_MYSQL80_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_mysql80_container.py
+
+              # Download & GPG-verify Ubuntu GPLv2 corresponding source archives BEFORE signing job (least privilege)
+              uv run --project tools openels verify-source \
+                --recipe "${RECIPE_PATH}" \
+                --out-dir "bundle/artifacts/mysql-${SERIES}-gpl-sources" \
+                --download \
+                --require-gpg
+
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "bundle/artifacts/mysql-${SERIES}.trivy.json" "${LOCAL_TAG}"
+              syft "docker:${LOCAL_TAG}" -o "spdx-json=bundle/artifacts/mysql-${SERIES}.syft.spdx.json"
+              uv run --project tools openels sbom-vex \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --syft-spdx "bundle/artifacts/mysql-${SERIES}.syft.spdx.json" \
+                --watch-report bundle/watch-snapshot.json \
+                --out-spdx "bundle/artifacts/mysql-${SERIES}.spdx.json" \
+                --out-vex "bundle/artifacts/mysql-${SERIES}.openvex.json"
+              uv run --project tools openels gpl-manifest \
+                --repo-root . \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --image-local-tag "${LOCAL_TAG}" \
+                --primary-sha256sums "bundle/artifacts/mysql-${SERIES}-gpl-sources/SHA256SUMS" \
+                --out "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
+            fi
           elif [ "${PRODUCT_TYPE}" = "nginx" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
@@ -1106,10 +1182,10 @@ jobs:
   verify-arm64-candidate:
     name: Verify Native arm64 Candidate QA & Trivy (${{ matrix.series_id }})
     needs: [plan, assemble-candidate]
-    if: needs.plan.outputs.has_work == 'true'
+    if: needs.plan.outputs.has_arm64_work == 'true'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJson(needs.plan.outputs.series_matrix) }}
+      matrix: ${{ fromJson(needs.plan.outputs.arm64_series_matrix) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
@@ -1294,7 +1370,7 @@ jobs:
   sign-and-attest:
     name: Approve, Sign & Attest (${{ matrix.series_id }})
     needs: [plan, assemble-candidate, verify-amd64-candidate, verify-arm64-candidate]
-    if: needs.plan.outputs.has_work == 'true'
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.assemble-candidate.result == 'success' && needs.verify-amd64-candidate.result == 'success' && (needs.verify-arm64-candidate.result == 'success' || needs.verify-arm64-candidate.result == 'skipped')
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.series_matrix) }}
@@ -1541,6 +1617,7 @@ jobs:
           cmp -s assembled/per-arch-digests.json bundle/per-arch-digests.json
 
       - name: Download arm64 Trivy reports (${{ matrix.series_id }})
+        if: contains(matrix.architectures_csv, 'arm64')
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: arm64-trivy-${{ matrix.series_id }}
@@ -1562,6 +1639,7 @@ jobs:
           SERIES: ${{ matrix.series }}
           REPO: ${{ matrix.repo }}
           VARIANTS_CSV: ${{ matrix.variants_csv }}
+          ARCHES_CSV: ${{ matrix.architectures_csv }}
           REL_TAG: ${{ matrix.release_tag }}
           REL_TITLE: ${{ matrix.release_title }}
           BASE_SRPM_TAG: ${{ matrix.base_srpm_release_tag }}
@@ -1619,7 +1697,11 @@ jobs:
           }
 
           {
-            printf 'Verified multi-arch (`linux/amd64` + `linux/arm64`) OpenELS release (`%s`).\n\n' "${REL_TAG}"
+            if [[ ",${ARCHES_CSV}," == *",arm64,"* ]]; then
+              printf 'Verified multi-arch (`linux/amd64` + `linux/arm64`) OpenELS release (`%s`).\n\n' "${REL_TAG}"
+            else
+              printf 'Verified single-arch (`linux/amd64`) OpenELS release (`%s`).\n\n' "${REL_TAG}"
+            fi
           } > "${NOTES_FILE}"
 
           ensure_almalinux_base_srpm_release() {
@@ -1727,16 +1809,34 @@ jobs:
           if [ "${PRODUCT_TYPE}" = "mysql" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
-            printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
-            printf 'Includes GPG-verified GPLv2 corresponding source archives (anchored to Ubuntu `InRelease`), full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs).\n' >> "${NOTES_FILE}"
-            FILES+=(
-              "bundle/artifacts/mysql-${SERIES}.spdx.json"
-              "bundle/artifacts/mysql-${SERIES}.openvex.json"
-              "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
-              "bundle/artifacts/mysql-${SERIES}.trivy.json"
-              "bundle/artifacts/mysql-${SERIES}.arm64.trivy.json"
-              bundle/artifacts/mysql-${SERIES}-gpl-sources/*
-            )
+            if [ -n "${BASE_SRPM_TAG}" ]; then
+              ensure_almalinux_base_srpm_release "bundle/artifacts/mysql-${SERIES}-srpms"
+              printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+              printf 'Compiled from verified public Percona Server %s Post-EOL GitHub source tag (`linux/amd64` formal v1 channel, TokuDB/RocksDB disabled, standard MySQL 5.7 storage engines + X Plugin retained, unconditional reverse MySQL 8.0+ data-dictionary guard). Includes SHA-256 verified Percona source + Boost 1.59.0 archives, 100%% AlmaLinux 8 Copyleft SRPM archival (reusing deduplicated base archive `%s` + incremental EL8 Copyleft SRPM bundle), merged SPDX 2.3 SBOM, OpenVEX v0.2.0 (7 explicitly cited Percona release-note CVEs), and native `amd64` Trivy OS scan (0 fixable CRITICAL/HIGH CVEs). Note: Percona publishes Post-EOL 5.7 source code quarterly after commercial binaries, and AlmaLinux 8 OpenSSL 1.1.1k supports classical TLS 1.2/1.3 only (no PQC).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+              FILES+=(
+                "bundle/artifacts/mysql-${SERIES}.spdx.json"
+                "bundle/artifacts/mysql-${SERIES}.openvex.json"
+                "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
+                "bundle/artifacts/mysql-${SERIES}.trivy.json"
+                "bundle/artifacts/mysql-${SERIES}-srpms/srpm-archive-index.json"
+                bundle/artifacts/mysql-${SERIES}-gpl-sources/*
+              )
+              INC_TAR="bundle/artifacts/mysql-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
+              if [ -f "${INC_TAR}" ]; then
+                FILES+=("${INC_TAR}")
+              fi
+            else
+              printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+              printf 'Includes GPG-verified GPLv2 corresponding source archives (anchored to Ubuntu `InRelease`), full-image Multi-Arch GPL/LGPL source manifest, merged SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs).\n' >> "${NOTES_FILE}"
+              FILES+=(
+                "bundle/artifacts/mysql-${SERIES}.spdx.json"
+                "bundle/artifacts/mysql-${SERIES}.openvex.json"
+                "bundle/artifacts/mysql-${SERIES}.gpl-source-manifest.json"
+                "bundle/artifacts/mysql-${SERIES}.trivy.json"
+                "bundle/artifacts/mysql-${SERIES}.arm64.trivy.json"
+                bundle/artifacts/mysql-${SERIES}-gpl-sources/*
+              )
+            fi
           elif [ "${PRODUCT_TYPE}" = "nginx" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
@@ -1938,7 +2038,7 @@ jobs:
   cleanup-candidates:
     name: Clean Up Temporary Candidate Tags
     needs: [plan, assemble-candidate, verify-amd64-candidate, verify-arm64-candidate, sign-and-attest, publish-assets]
-    if: needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.publish-assets.result == 'success'
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.assemble-candidate.result == 'success' && needs.verify-amd64-candidate.result == 'success' && (needs.verify-arm64-candidate.result == 'success' || needs.verify-arm64-candidate.result == 'skipped') && needs.sign-and-attest.result == 'success' && needs.publish-assets.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -15,11 +15,13 @@ from openels.models import (
     AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
+    PerconaMysqlUpstreamSpec,
     PostgresRecipe,
     PythonRecipe,
     Recipe,
     RedisRecipe,
     RuntimePhpRecipe,
+    has_almalinux_base_image,
     is_almalinux_recipe,
 )
 from openels.rpm_utils import evaluate_rpm_license
@@ -125,6 +127,58 @@ def merge_custom_spdx(
             )
         if spdx_id not in doc_describes:
             doc_describes.append(spdx_id)
+    elif isinstance(recipe, MysqlRecipe) and recipe.is_percona_source():
+        assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+        assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+        spdx_id = _sanitize_spdx_id(
+            f"SPDXRef-OpenELS-{recipe.image_repo}-{recipe.series.replace('.', '-')}"
+        )
+        purl = _build_purl(
+            f"pkg:generic/{recipe.image_repo}",
+            recipe.upstream.percona_version,
+            {
+                "commit": recipe.upstream.commit,
+                "series": recipe.series,
+                "tag": recipe.upstream.tag,
+            },
+        )
+        custom_pkg = {
+            "name": recipe.image_repo,
+            "SPDXID": spdx_id,
+            "versionInfo": recipe.upstream.percona_version,
+            "supplier": "Organization: Pkgs.Work ELS / OpenELS (https://pkgs.work/els)",
+            "downloadLocation": f"git+{recipe.upstream.repository}.git@{recipe.upstream.commit}",
+            "filesAnalyzed": False,
+            "licenseConcluded": recipe.licensing.primary_license,
+            "licenseDeclared": recipe.licensing.primary_license,
+            "copyrightText": "NOASSERTION",
+            "comment": (
+                f"Source-compiled community build (OpenELS MySQL {recipe.series} Compat) from "
+                f"public {recipe.upstream.repository} tag {recipe.upstream.tag} @ {recipe.upstream.commit} "
+                f"(built on AlmaLinux {recipe.base_image.el_minor}, OpenSSL {recipe.base_image.openssl_series}.x, "
+                f"Boost {recipe.upstream.boost_archive.filename} sha256={recipe.upstream.boost_archive.sha256[:16]}). "
+                f"Image: {image_ref} ({image_digest})."
+            ),
+            "externalRefs": [
+                {
+                    "referenceCategory": "PACKAGE-MANAGER",
+                    "referenceType": "purl",
+                    "referenceLocator": purl,
+                }
+            ],
+        }
+        if not any(p.get("SPDXID") == spdx_id for p in packages):
+            packages.append(custom_pkg)
+            parent_id = doc_describes[0] if doc_describes else "SPDXRef-DOCUMENT"
+            relationships.append(
+                {
+                    "spdxElementId": parent_id,
+                    "relationshipType": "CONTAINS",
+                    "relatedSpdxElement": spdx_id,
+                }
+            )
+        if spdx_id not in doc_describes:
+            doc_describes.append(spdx_id)
     elif is_almalinux_recipe(recipe):
         assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
         assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
@@ -216,6 +270,19 @@ def generate_openvex(
         )
         upstream_ref = f"{recipe.upstream.repository}/commit/{recipe.upstream.commit}"
         doc_tag = recipe.immutable_tag(variant or recipe.variants[0])
+    elif isinstance(recipe, MysqlRecipe) and recipe.is_percona_source():
+        assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+        subcomponent = _build_purl(
+            f"pkg:generic/{recipe.image_repo}",
+            recipe.upstream.percona_version,
+            {
+                "commit": recipe.upstream.commit,
+                "series": recipe.series,
+                "tag": recipe.upstream.tag,
+            },
+        )
+        upstream_ref = f"{recipe.upstream.repository}/tree/{recipe.upstream.tag}"
+        doc_tag = recipe.tags.immutable
     elif is_almalinux_recipe(recipe):
         assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
         assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
@@ -576,7 +643,7 @@ def inspect_image_rpm_packages(local_image_tag: str) -> list[InstalledRpmPackage
 
 def build_rpm_copyleft_source_manifest(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | MysqlRecipe,
     recipe_rel_path: str,
     image_ref: str,
     image_digest: str,
@@ -586,10 +653,11 @@ def build_rpm_copyleft_source_manifest(
     require_complete_archive: bool = False,
 ) -> dict[str, Any]:
     """Generate full-image RPM Copyleft SRPM manifest & enforce Gate G5 100% archive mapping."""
-    if not is_almalinux_recipe(recipe):
-        raise ValueError(f"build_rpm_copyleft_source_manifest requires an AlmaLinux RPM recipe, got {recipe.product_type!r}")
+    if not has_almalinux_base_image(recipe):
+        raise ValueError(
+            f"build_rpm_copyleft_source_manifest requires an AlmaLinux-backed recipe, got {recipe.product_type!r}"
+        )
     assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
-    assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
     if not DIGEST_RE.match(image_digest):
         raise ValueError(f"image_digest must match sha256:<64hex>, got: {image_digest!r}")
 
@@ -704,9 +772,22 @@ def build_rpm_copyleft_source_manifest(
         for srpm, bins in sorted(dual_or_exempt_grouped.items())
     ]
 
-    primary_srpm_entry = recipe.upstream.primary_srpm.model_dump()
-    if recipe.upstream.primary_srpm.filename in sha_map:
-        primary_srpm_entry["verified_download_sha256"] = sha_map[recipe.upstream.primary_srpm.filename]
+    if isinstance(recipe, MysqlRecipe) and recipe.is_percona_source():
+        assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+        primary_archives: list[dict[str, Any]] = []
+        for arc in (recipe.upstream.source_archive, recipe.upstream.boost_archive):
+            item = arc.model_dump()
+            if arc.filename in sha_map:
+                item["verified_download_sha256"] = sha_map[arc.filename]
+            primary_archives.append(item)
+        locked_rpms_dump: list[dict[str, Any]] = []
+    else:
+        assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
+        primary_srpm_entry = recipe.upstream.primary_srpm.model_dump()
+        if recipe.upstream.primary_srpm.filename in sha_map:
+            primary_srpm_entry["verified_download_sha256"] = sha_map[recipe.upstream.primary_srpm.filename]
+        primary_archives = [primary_srpm_entry]
+        locked_rpms_dump = [r.model_dump() for r in recipe.upstream.locked_rpms]
 
     return {
         "schema_version": 2,
@@ -742,8 +823,8 @@ def build_rpm_copyleft_source_manifest(
             "embedded_in_image_path": "/usr/share/doc/openels/SOURCE-OFFER.txt",
             "request_channel": f"https://github.com/{recipe.org}/pkgswork-els/issues",
         },
-        "primary_source_archives": [primary_srpm_entry],
-        "locked_binary_rpms": [r.model_dump() for r in recipe.upstream.locked_rpms],
+        "primary_source_archives": primary_archives,
+        "locked_binary_rpms": locked_rpms_dump,
         "gpl_lgpl_source_packages": source_entries,
         "dual_licensed_permissive_elected_packages": dual_exempt_entries,
     }

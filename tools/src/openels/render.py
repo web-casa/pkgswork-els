@@ -11,6 +11,7 @@ from openels.models import (
     AlmalinuxRpmUpstreamSpec,
     MysqlRecipe,
     NginxRecipe,
+    PerconaMysqlUpstreamSpec,
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
@@ -79,7 +80,8 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
         rel_recipe = recipe_path.relative_to(repo_root).as_posix()
 
         if isinstance(recipe, MysqlRecipe):
-            tmpl = mysql_env.get_template("Dockerfile.j2")
+            is_percona = recipe.is_percona_source()
+            tmpl = mysql_env.get_template("Dockerfile.percona57.j2" if is_percona else "Dockerfile.j2")
             dockerfile_content = tmpl.render(recipe=recipe)
             dockerfile_path = _assert_inside_repo(
                 repo_root, repo_root / "images" / "mysql" / recipe.series / "Dockerfile"
@@ -88,41 +90,110 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
 
             slug = f"mysql-{recipe.series}"
             repo_data_path = f"api/v1/mysql/{recipe.series}.json"
-            api_payload: dict[str, object] = {
-                "schema_version": 1,
-                "slug": slug,
-                "product_type": recipe.product_type,
-                "series": recipe.series,
-                "recipe": rel_recipe,
-                "repository": recipe.full_image_repo(),
-                "architectures": recipe.architectures,
-                "tags": {
-                    "immutable": recipe.tags.immutable,
-                    "floating": recipe.tags.floating,
-                },
-                "base_image": recipe.base_image.model_dump(),
-                "upstream": {
-                    "provider": recipe.upstream.provider,
-                    "maintenance_note": recipe.upstream.maintenance_note,
-                    "support_until": recipe.upstream.support_until,
-                    "source_name": recipe.upstream.source_name,
-                    "series": recipe.upstream.series,
-                    "pocket": recipe.upstream.pocket,
-                    "component": recipe.upstream.component,
-                    "package_version": recipe.upstream.package_version,
-                    "upstream_base_version": recipe.upstream.upstream_base_version,
-                    "eol_baseline_version": recipe.upstream.eol_baseline_version,
-                    "date_published": recipe.upstream.date_published,
-                    "changelog_url": recipe.upstream.changelog_url,
-                    "security_patches": recipe.upstream.security_patches,
-                    "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
-                },
-                "licensing": recipe.licensing.model_dump(),
-                "disclaimer": (
-                    "Independent community build; not affiliated with or endorsed by "
-                    "Oracle or Canonical."
-                ),
-            }
+            if is_percona:
+                assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+                assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+                assert recipe.builder_image is not None
+                api_payload = {
+                    "schema_version": 1,
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "recipe": rel_recipe,
+                    "repository": recipe.full_image_repo(),
+                    "architectures": recipe.architectures,
+                    "tags": {
+                        "immutable": recipe.tags.immutable,
+                        "floating": recipe.tags.floating,
+                    },
+                    "builder_image": recipe.builder_image.model_dump(),
+                    "base_image": recipe.base_image.model_dump(),
+                    "upstream": {
+                        "provider": recipe.upstream.provider,
+                        "maintenance_tier": recipe.upstream.maintenance_tier,
+                        "maintenance_note": recipe.upstream.maintenance_note,
+                        "repository": recipe.upstream.repository,
+                        "release_notes_index_url": recipe.upstream.release_notes_index_url,
+                        "tag": recipe.upstream.tag,
+                        "commit": recipe.upstream.commit,
+                        "tag_date": recipe.upstream.tag_date,
+                        "percona_version": recipe.upstream.percona_version,
+                        "upstream_base_version": recipe.upstream.upstream_base_version,
+                        "eol_baseline_version": recipe.upstream.eol_baseline_version,
+                        "source_archive": recipe.upstream.source_archive.model_dump(),
+                        "boost_archive": recipe.upstream.boost_archive.model_dump(),
+                        "post_eol_release_count": recipe.upstream.post_eol_release_count,
+                        "explicit_cve_ids": recipe.upstream.explicit_cve_ids,
+                        "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                        "tracked_bug_fix_count": recipe.upstream.tracked_bug_fix_count,
+                    },
+                    "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                    "known_limitations": [
+                        (
+                            "Built strictly from verified public GitHub source tags in percona/percona-server, "
+                            "which Percona publishes quarterly after commercial Post-EOL subscription binaries. "
+                            "Commercial releases may be ahead by up to ~1 quarter (run `openels watch --target mysql` "
+                            "to check live commercial lag); no SLA parity with paid Percona Post-EOL subscriptions is implied."
+                        ),
+                        (
+                            "Compiled with TokuDB and RocksDB disabled (-DWITHOUT_TOKUDB=1 -DWITH_ROCKSDB=0) to preserve "
+                            "1:1 standard MySQL 5.7 storage engine parity (InnoDB/XtraDB, MyISAM, Memory, CSV, Archive, "
+                            "Blackhole, Partition, plus X Plugin). Formal v1 production channel targets linux/amd64 only."
+                        ),
+                        (
+                            f"Linked against AlmaLinux {recipe.base_image.el_minor} system OpenSSL "
+                            f"{recipe.base_image.openssl_series}.x (classical TLS 1.2/1.3 only; default container config sets "
+                            "tls_version=TLSv1.2,TLSv1.3 to disable deprecated TLS 1.0/1.1; does not include NIST "
+                            "ML-KEM/ML-DSA post-quantum algorithms)."
+                        ),
+                        (
+                            "Includes an unconditional reverse MySQL 8.0+ data-dictionary guard: refuses to start against "
+                            "any data directory containing mysql.ibd or 8.0 doublewrite files to prevent accidental corruption."
+                        ),
+                    ],
+                    "licensing": recipe.licensing.model_dump(),
+                    "disclaimer": (
+                        "Independent community build of publicly available Percona Server for MySQL 5.7 post-EOL "
+                        "source code; not affiliated with or endorsed by Percona, Oracle, AlmaLinux OS Foundation, "
+                        "or Red Hat, Inc."
+                    ),
+                }
+            else:
+                api_payload = {
+                    "schema_version": 1,
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "recipe": rel_recipe,
+                    "repository": recipe.full_image_repo(),
+                    "architectures": recipe.architectures,
+                    "tags": {
+                        "immutable": recipe.tags.immutable,
+                        "floating": recipe.tags.floating,
+                    },
+                    "base_image": recipe.base_image.model_dump(),
+                    "upstream": {
+                        "provider": recipe.upstream.provider,
+                        "maintenance_note": recipe.upstream.maintenance_note,
+                        "support_until": recipe.upstream.support_until,
+                        "source_name": recipe.upstream.source_name,
+                        "series": recipe.upstream.series,
+                        "pocket": recipe.upstream.pocket,
+                        "component": recipe.upstream.component,
+                        "package_version": recipe.upstream.package_version,
+                        "upstream_base_version": recipe.upstream.upstream_base_version,
+                        "eol_baseline_version": recipe.upstream.eol_baseline_version,
+                        "date_published": recipe.upstream.date_published,
+                        "changelog_url": recipe.upstream.changelog_url,
+                        "security_patches": recipe.upstream.security_patches,
+                        "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                    },
+                    "licensing": recipe.licensing.model_dump(),
+                    "disclaimer": (
+                        "Independent community build; not affiliated with or endorsed by "
+                        "Oracle or Canonical."
+                    ),
+                }
             api_path = _assert_inside_repo(repo_root, repo_root / repo_data_path)
             artifacts.append(RenderedArtifact(path=api_path, content=_json_dumps(api_payload)))
             catalog_entries.append(

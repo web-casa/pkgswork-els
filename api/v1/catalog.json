@@ -9,6 +9,22 @@
   "oidc_identity_regex": "^https://github\\.com/web-casa/pkgswork-els/\\.github/workflows/release\\.yml@refs/heads/main$",
   "stacks": [
     {
+      "slug": "mysql-5.7",
+      "product_type": "mysql",
+      "series": "5.7",
+      "repository": "ghcr.io/web-casa/mysql-compat",
+      "immutable_tags": [
+        "5.7.44-60-el8-r1"
+      ],
+      "floating_tags": [
+        "5.7",
+        "5.7.44"
+      ],
+      "upstream_provider": "Percona Server 5.7 Post-EOL Public Source (Quarterly GitHub Tag)",
+      "detail_api": "/api/els/v1/mysql/5.7.json",
+      "repo_data_path": "api/v1/mysql/5.7.json"
+    },
+    {
       "slug": "mysql-8.0",
       "product_type": "mysql",
       "series": "8.0",

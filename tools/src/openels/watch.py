@@ -23,6 +23,7 @@ from openels.models import (
     ALLOWED_CHANGELOG_HOSTS,
     ALLOWED_DEBIAN_SOURCE_HOSTS,
     ALLOWED_DEBIAN_TRACKER_HOSTS,
+    ALLOWED_PERCONA_DOCS_HOSTS,
     ALSA_ID_STRICT_RE,
     BASE_IMAGE_REPO_RE,
     COMMIT_RE,
@@ -30,9 +31,12 @@ from openels.models import (
     DIGEST_RE,
     DLA_ID_RE,
     GHSA_ID_RE,
+    ISO_DATE_RE,
     MAJOR_SERIES_RE,
     OCI_PLATFORM_TO_RPM_ARCH,
     PATCH_LEVEL_RE,
+    PERCONA_TAG_RE,
+    PERCONA_VER_RE,
     RECIPE_ADAPTER,
     SAFE_FILENAME_RE,
     SAFE_IDENTIFIER_RE,
@@ -47,6 +51,7 @@ from openels.models import (
     DebianSourceFileRef,
     MysqlRecipe,
     NginxRecipe,
+    PerconaMysqlUpstreamSpec,
     PostgresRecipe,
     PythonRecipe,
     Recipe,
@@ -55,6 +60,7 @@ from openels.models import (
     SourceFileRef,
     atomic_write_text,
     extract_deb_upstream_version,
+    has_almalinux_base_image,
     is_almalinux_recipe,
     load_all_recipes,
     validate_strict_https_url,
@@ -166,6 +172,10 @@ def format_mysql_immutable_tag(package_version: str, revision: int) -> str:
         return f"{upstream_ver}-ubuntu{ubuntu_rel}.{patch_num}-r{revision}"
     sanitized = re.sub(r"[^A-Za-z0-9._-]", "-", package_version)
     return f"{sanitized}-r{revision}"
+
+
+def format_percona_immutable_tag(percona_version: str, el_major: int, revision: int) -> str:
+    return f"{percona_version}-el{el_major}-r{revision}"
 
 
 def format_debian_immutable_tag(package_version: str, revision: int) -> str:
@@ -458,12 +468,89 @@ class AlmalinuxWatchResult(BaseModel):
         return cves
 
 
+class PerconaMysqlWatchResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    recipe_path: str
+    series: str
+    current_tag: str
+    latest_tag: str
+    evaluated_tag: str
+    current_commit: str
+    latest_commit: str
+    evaluated_commit: str
+    tag_date: str
+    percona_version: str
+    update_available: bool
+    upstream_commercial_status: Literal["ok", "unavailable"] = "unavailable"
+    latest_commercial_version: str | None = None
+    latest_commercial_date: str | None = None
+    commercial_releases_ahead: int | None = None
+    source_lag_days: int | None = None
+    explicit_cve_ids: list[str] = Field(default_factory=list)
+    verified_fixed_cves: list[str] = Field(default_factory=list)
+    advisory_details: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("recipe_path")
+    @classmethod
+    def check_recipe_path(cls, v: str) -> str:
+        return _validate_recipe_rel_path(v)
+
+    @field_validator("series")
+    @classmethod
+    def check_series(cls, v: str) -> str:
+        if not SERIES_RE.match(v):
+            raise ValueError(f"Invalid series: {v!r}")
+        return v
+
+    @field_validator("current_tag", "latest_tag", "evaluated_tag")
+    @classmethod
+    def check_tag(cls, v: str) -> str:
+        if not PERCONA_TAG_RE.match(v):
+            raise ValueError(f"Invalid Percona tag: {v!r}")
+        return v
+
+    @field_validator("current_commit", "latest_commit", "evaluated_commit")
+    @classmethod
+    def check_commit(cls, v: str) -> str:
+        if not COMMIT_RE.match(v):
+            raise ValueError(f"Invalid commit SHA: {v!r}")
+        return v
+
+    @field_validator("tag_date")
+    @classmethod
+    def check_tag_date(cls, v: str) -> str:
+        return _validate_iso_ts(v, "tag_date")
+
+    @field_validator("percona_version")
+    @classmethod
+    def check_percona_ver(cls, v: str) -> str:
+        if not PERCONA_VER_RE.match(v):
+            raise ValueError(f"Invalid Percona version: {v!r}")
+        return v
+
+    @field_validator("latest_commercial_date")
+    @classmethod
+    def check_comm_date(cls, v: str | None) -> str | None:
+        if v is not None and not ISO_DATE_RE.match(v):
+            raise ValueError(f"Invalid latest_commercial_date: {v!r}")
+        return v
+
+    @field_validator("explicit_cve_ids", "verified_fixed_cves")
+    @classmethod
+    def check_cves(cls, ids: list[str]) -> list[str]:
+        for cid in ids:
+            if not CVE_ID_RE.match(cid):
+                raise ValueError(f"Invalid CVE identifier: {cid!r}")
+        return ids
+
+
 class WatchReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
     checked_at: str
-    mysql: list[MysqlWatchResult] = Field(default_factory=list)
+    mysql: list[Union[MysqlWatchResult, PerconaMysqlWatchResult]] = Field(default_factory=list)
     runtime_php: list[RuntimePhpWatchResult] = Field(default_factory=list)
     nginx: list[MysqlWatchResult] = Field(default_factory=list)
     redis: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = Field(default_factory=list)
@@ -1631,6 +1718,226 @@ def watch_almalinux_recipe(
     )
 
 
+_PERCONA_57_EXPLICIT_CVE_NOTES: dict[str, tuple[int, str]] = {
+    "CVE-2023-38545": (49, "https://docs.percona.com/percona-server/5.7/release-notes/5.7.44-49.html"),
+    "CVE-2023-5363": (49, "https://docs.percona.com/percona-server/5.7/release-notes/5.7.44-49.html"),
+    "CVE-2023-6129": (49, "https://docs.percona.com/percona-server/5.7/release-notes/5.7.44-49.html"),
+    "CVE-2024-0853": (49, "https://docs.percona.com/percona-server/5.7/release-notes/5.7.44-49.html"),
+    "CVE-2024-20963": (50, "https://docs.percona.com/percona-server/5.7/release-notes/5.7.44-50.html"),
+    "CVE-2024-5535": (52, "https://docs.percona.com/percona-server/5.7/release-notes/5.7.44-52.html"),
+    "CVE-2024-7264": (52, "https://docs.percona.com/percona-server/5.7/release-notes/5.7.44-52.html"),
+}
+
+
+def parse_percona_release_notes_index(html_text: str, base_version: str) -> list[tuple[int, str]]:
+    """Extract sorted (release_num, 'X.Y.Z-N') entries from Percona release notes index HTML."""
+    pat = re.compile(rf"\b({re.escape(base_version)}-(\d+))(?:\.html|\b)")
+    found: dict[int, str] = {}
+    for m in pat.finditer(html_text):
+        ver_str = m.group(1)
+        rel_num = int(m.group(2))
+        found[rel_num] = ver_str
+    return sorted(found.items(), key=lambda x: x[0], reverse=True)
+
+
+def _parse_percona_release_date(html_text: str) -> str | None:
+    """Extract ISO YYYY-MM-DD release date from a Percona release notes HTML page."""
+    m = re.search(
+        r"Release\s+date[:\s</a-zA-Z0-9=\"'-]{0,80}?(\d{4}-\d{2}-\d{2}|[A-Z][a-z]+\s+\d{1,2},\s+\d{4})",
+        html_text,
+        re.IGNORECASE,
+    )
+    if not m:
+        m2 = re.search(r"\b(202[4-9]-\d{2}-\d{2})\b", html_text)
+        return m2.group(1) if m2 else None
+    raw_date = m.group(1).strip()
+    if ISO_DATE_RE.match(raw_date):
+        return raw_date
+    for fmt in ("%B %d, %Y", "%b %d, %Y"):
+        try:
+            return datetime.strptime(raw_date, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def _probe_percona_commercial_lag(
+    public_client: httpx.Client,
+    up: PerconaMysqlUpstreamSpec,
+    evaluated_rel_num: int,
+    evaluated_tag_date: str,
+) -> tuple[Literal["ok", "unavailable"], str | None, str | None, int | None, int | None]:
+    """Dynamically query Percona release notes index to report real-time commercial vs public source lag."""
+    try:
+        idx_resp = _get_with_retry(
+            public_client,
+            up.release_notes_index_url,
+            retries=2,
+            allowed_hosts=ALLOWED_PERCONA_DOCS_HOSTS,
+        )
+        entries = parse_percona_release_notes_index(idx_resp.text, up.upstream_base_version)
+        if not entries:
+            return ("unavailable", None, None, None, None)
+        latest_num, latest_ver = entries[0]
+        ahead = max(0, latest_num - evaluated_rel_num)
+        base_dir = up.release_notes_index_url.rsplit("/", 1)[0]
+        note_url = f"{base_dir}/{latest_ver}.html"
+        comm_date: str | None = None
+        lag_days: int | None = None
+        try:
+            note_resp = _get_with_retry(
+                public_client,
+                note_url,
+                retries=2,
+                allow_404=True,
+                allowed_hosts=ALLOWED_PERCONA_DOCS_HOSTS,
+            )
+            if note_resp.status_code == 200:
+                comm_date = _parse_percona_release_date(note_resp.text)
+        except Exception:
+            comm_date = None
+        if comm_date:
+            try:
+                d_comm = datetime.strptime(comm_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                d_tag = datetime.fromisoformat(evaluated_tag_date.replace("Z", "+00:00"))
+                lag_days = max(0, (d_comm.date() - d_tag.date()).days)
+            except ValueError:
+                lag_days = None
+        return ("ok", latest_ver, comm_date, ahead, lag_days)
+    except Exception as exc:
+        print(
+            f"[openels.watch] warning: unable to probe Percona release notes lag at "
+            f"{up.release_notes_index_url}: {type(exc).__name__}",
+            file=sys.stderr,
+        )
+        return ("unavailable", None, None, None, None)
+
+
+def watch_percona_mysql_recipe(
+    github_client: httpx.Client,
+    public_client: httpx.Client,
+    recipe_rel_path: str,
+    recipe: MysqlRecipe,
+    *,
+    pinned_only: bool = False,
+) -> PerconaMysqlWatchResult:
+    """Watch public GitHub tags in percona/percona-server (NOT moving branch HEAD) and dynamic commercial lag."""
+    if not recipe.is_percona_source():
+        raise ValueError("watch_percona_mysql_recipe requires a Percona-source MysqlRecipe")
+    assert isinstance(recipe.upstream, PerconaMysqlUpstreamSpec)
+    up = recipe.upstream
+    repo_slug = up.repository.removeprefix("https://github.com/").rstrip("/")
+    current_rel_num = int(up.percona_version.rsplit("-", 1)[1])
+
+    if pinned_only:
+        latest_tag = up.tag
+        latest_commit = up.commit
+        latest_tag_date = up.tag_date
+        latest_percona_ver = up.percona_version
+        evaluated_tag = up.tag
+        evaluated_commit = up.commit
+        evaluated_rel_num = current_rel_num
+        update_available = False
+    else:
+        prefix = f"Percona-Server-{up.upstream_base_version}-"
+        refs_resp = _get_with_retry(
+            github_client,
+            f"https://api.github.com/repos/{repo_slug}/git/matching-refs/tags/{prefix}",
+            allowed_hosts=ALLOWED_GITHUB_API_HOSTS,
+        )
+        candidates: list[tuple[int, str, str, str]] = []
+        for item in refs_resp.json():
+            ref = str(item.get("ref", ""))
+            tag_name = ref.removeprefix("refs/tags/")
+            if not tag_name.startswith(prefix):
+                continue
+            suffix = tag_name.removeprefix(prefix)
+            if not suffix.isdigit():
+                continue
+            obj = item.get("object") or {}
+            obj_type = str(obj.get("type", ""))
+            obj_sha = str(obj.get("sha", ""))
+            if not COMMIT_RE.match(obj_sha):
+                continue
+            candidates.append((int(suffix), tag_name, obj_type, obj_sha))
+        if not candidates:
+            raise RuntimeError(f"No matching public Percona tags found for prefix {prefix!r} in {repo_slug}")
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        latest_rel_num, latest_tag, obj_type, obj_sha = candidates[0]
+        latest_percona_ver = f"{up.upstream_base_version}-{latest_rel_num}"
+
+        if obj_type == "tag":
+            tag_resp = _get_with_retry(
+                github_client,
+                f"https://api.github.com/repos/{repo_slug}/git/tags/{obj_sha}",
+                allowed_hosts=ALLOWED_GITHUB_API_HOSTS,
+            )
+            tag_data = tag_resp.json()
+            latest_commit = str((tag_data.get("object") or {}).get("sha", ""))
+            latest_tag_date = str((tag_data.get("tagger") or {}).get("date", "")) or up.tag_date
+        else:
+            latest_commit = obj_sha
+            c_resp = _get_with_retry(
+                github_client,
+                f"https://api.github.com/repos/{repo_slug}/commits/{latest_commit}",
+                allowed_hosts=ALLOWED_GITHUB_API_HOSTS,
+            )
+            latest_tag_date = str(((c_resp.json().get("commit") or {}).get("committer") or {}).get("date", "")) or up.tag_date
+
+        if not COMMIT_RE.match(latest_commit):
+            raise ValueError(f"Unable to dereference Percona tag {latest_tag!r} to 40-char commit SHA: {latest_commit!r}")
+        evaluated_tag = latest_tag
+        evaluated_commit = latest_commit
+        evaluated_rel_num = latest_rel_num
+        update_available = latest_rel_num > current_rel_num
+
+    comm_status, comm_ver, comm_date, comm_ahead, lag_days = _probe_percona_commercial_lag(
+        public_client, up, evaluated_rel_num, latest_tag_date
+    )
+
+    advisory_details: dict[str, str] = {}
+    verified_fixed: list[str] = []
+    for cve in up.explicit_cve_ids:
+        note_info = _PERCONA_57_EXPLICIT_CVE_NOTES.get(cve)
+        if note_info is not None:
+            fixed_rel_num, note_url = note_info
+            is_fixed = evaluated_rel_num >= fixed_rel_num
+            if is_fixed:
+                verified_fixed.append(cve)
+            advisory_details[cve] = (
+                f"source=percona_57_release_notes fixed_in=5.7.44-{fixed_rel_num} "
+                f"evaluated={latest_percona_ver} tag={evaluated_tag} commit={evaluated_commit[:12]} "
+                f"note={note_url}"
+            )
+        else:
+            advisory_details[cve] = (
+                f"source=percona_57_recipe tag={evaluated_tag} commit={evaluated_commit[:12]} "
+                "(unmapped release note; left under_investigation)"
+            )
+
+    return PerconaMysqlWatchResult(
+        recipe_path=recipe_rel_path,
+        series=recipe.series,
+        current_tag=up.tag,
+        latest_tag=latest_tag,
+        evaluated_tag=evaluated_tag,
+        current_commit=up.commit,
+        latest_commit=latest_commit,
+        evaluated_commit=evaluated_commit,
+        tag_date=latest_tag_date,
+        percona_version=latest_percona_ver,
+        update_available=update_available,
+        upstream_commercial_status=comm_status,
+        latest_commercial_version=comm_ver,
+        latest_commercial_date=comm_date,
+        commercial_releases_ahead=comm_ahead,
+        source_lag_days=lag_days,
+        explicit_cve_ids=list(up.explicit_cve_ids),
+        verified_fixed_cves=sorted(set(verified_fixed)),
+        advisory_details=advisory_details,
+    )
+
+
 def run_watch(
     repo_root: Path,
     target: Literal["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python"] = "all",
@@ -1639,7 +1946,7 @@ def run_watch(
     pinned_only: bool = False,
 ) -> WatchReport:
     repo_root = repo_root.resolve()
-    mysql_results: list[MysqlWatchResult] = []
+    mysql_results: list[Union[MysqlWatchResult, PerconaMysqlWatchResult]] = []
     php_results: list[RuntimePhpWatchResult] = []
     nginx_results: list[MysqlWatchResult] = []
     redis_results: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = []
@@ -1657,16 +1964,27 @@ def run_watch(
         for recipe_path, recipe in load_all_recipes(repo_root):
             rel = recipe_path.relative_to(repo_root).as_posix()
             if isinstance(recipe, MysqlRecipe) and target in ("all", "mysql"):
-                mysql_results.append(
-                    watch_mysql_recipe(
-                        public_client,
-                        rel,
-                        recipe,
-                        cross_check_limit=cross_check_limit,
-                        pinned_only=pinned_only,
-                        ubuntu_usn_oval_cache=ubuntu_usn_oval_cache,
+                if recipe.is_percona_source():
+                    mysql_results.append(
+                        watch_percona_mysql_recipe(
+                            github_client,
+                            public_client,
+                            rel,
+                            recipe,
+                            pinned_only=pinned_only,
+                        )
                     )
-                )
+                else:
+                    mysql_results.append(
+                        watch_mysql_recipe(
+                            public_client,
+                            rel,
+                            recipe,
+                            cross_check_limit=cross_check_limit,
+                            pinned_only=pinned_only,
+                            ubuntu_usn_oval_cache=ubuntu_usn_oval_cache,
+                        )
+                    )
             elif isinstance(recipe, NginxRecipe) and target in ("all", "nginx"):
                 nginx_results.append(
                     watch_mysql_recipe(
@@ -1809,6 +2127,13 @@ def apply_watch_report(
     for m in report.mysql:
         if not m.update_available:
             continue
+        if isinstance(m, PerconaMysqlWatchResult):
+            raise RuntimeError(
+                f"Percona public source update detected for {m.recipe_path}: "
+                f"{m.current_tag} ({m.current_commit[:12]}) -> {m.latest_tag} ({m.latest_commit[:12]}). "
+                "Percona source-compiled updates require downloading and pinning the new commit tarball SHA-256 "
+                "and reviewing release notes/CVEs before updating the recipe."
+            )
         path = _resolve_recipe_path(repo_root, m.recipe_path)
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict) or raw.get("product_type") != "mysql":
@@ -2156,7 +2481,7 @@ def run_check_base(repo_root: Path) -> BaseWatchReport:
             latest_digest = _fetch_dockerhub_digest(
                 client, recipe.base_image.repository, recipe.base_image.tag
             )
-            if is_almalinux_recipe(recipe):
+            if has_almalinux_base_image(recipe):
                 cur_snap = None
                 prop_snap = None
                 changed = latest_digest != recipe.base_image.digest
@@ -2199,7 +2524,7 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
         if not isinstance(raw, dict):
             raise ValueError(f"Recipe file {item.recipe_path} must be a YAML mapping")
         current_recipe = RECIPE_ADAPTER.validate_python(raw)
-        cur_snap = None if is_almalinux_recipe(current_recipe) else current_recipe.base_image.apt_snapshot
+        cur_snap = None if has_almalinux_base_image(current_recipe) else current_recipe.base_image.apt_snapshot
         if (
             current_recipe.base_image.repository != item.repository
             or current_recipe.base_image.tag != item.tag
@@ -2215,14 +2540,22 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
         new_rev = current_recipe.revision + 1
         raw["revision"] = new_rev
         raw["base_image"]["digest"] = item.latest_digest
-        if not is_almalinux_recipe(current_recipe):
+        if not has_almalinux_base_image(current_recipe):
             if item.proposed_snapshot is None:
                 raise ValueError(
                     f"BaseWatchReport for {item.recipe_path} missing proposed_snapshot for APT recipe"
                 )
             raw["base_image"]["apt_snapshot"] = item.proposed_snapshot
 
-        if isinstance(current_recipe, (MysqlRecipe, NginxRecipe)):
+        if isinstance(current_recipe, MysqlRecipe) and current_recipe.is_percona_source():
+            assert isinstance(current_recipe.base_image, AlmalinuxBaseImageSpec)
+            assert isinstance(current_recipe.upstream, PerconaMysqlUpstreamSpec)
+            raw["tags"]["immutable"] = format_percona_immutable_tag(
+                current_recipe.upstream.percona_version,
+                current_recipe.base_image.el_major,
+                new_rev,
+            )
+        elif isinstance(current_recipe, (MysqlRecipe, NginxRecipe)):
             raw["tags"]["immutable"] = format_mysql_immutable_tag(
                 current_recipe.upstream.package_version, new_rev
             )

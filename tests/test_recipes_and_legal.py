@@ -96,8 +96,9 @@ ALLOWED_BASE_REPOS = {
 
 def test_all_committed_recipes_validate(repo_root: Path) -> None:
     recipes = load_all_recipes(repo_root)
-    assert len(recipes) >= 10
+    assert len(recipes) >= 12
     types = {(r.product_type, r.series) for _, r in recipes}
+    assert ("mysql", "5.7") in types
     assert ("mysql", "8.0") in types
     assert ("runtime-php", "7.4") in types
     assert ("runtime-php", "8.0") in types
@@ -106,6 +107,7 @@ def test_all_committed_recipes_validate(repo_root: Path) -> None:
     assert ("nginx", "1.24") in types
     assert ("redis", "6.2") in types
     assert ("redis", "7.0") in types
+    assert ("postgres", "12") in types
     assert ("postgres", "13") in types
     assert ("python", "3.9") in types
 
@@ -1307,8 +1309,9 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "web-casa/pkgswork-els" in catalog["oidc_identity_regex"]
 
     stacks = catalog["stacks"]
-    assert len(stacks) == 11
+    assert len(stacks) == 12
     expected_slugs = {
+        "mysql-5.7",
         "mysql-8.0",
         "nginx-1.24",
         "postgres-12",
@@ -1352,6 +1355,7 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "### Released Phase 2 Stacks" in legal_md
     assert "### Planned Phase 3–4 Stacks" in legal_md
     assert "images/mysql/8.0/SOURCE-OFFER.txt" in legal_md
+    assert "images/mysql/5.7/SOURCE-OFFER.txt" in legal_md
     assert "images/runtime-php/common/SOURCE-OFFER.txt" in legal_md
     assert "PHASE2_4_MULTI_ELS_PLAN.md" in legal_md
     assert "LEGAL_AND_COMPLIANCE.md" in phase2_md
@@ -2565,3 +2569,175 @@ def test_stage2b3_el8_postgres12_modular_recipe_gpg_bundle_and_render(
     assert isinstance(reloaded, PostgresRecipe)
     assert reloaded.upstream.package_evr == new_evr
     assert reloaded.tags.immutable == "12.22-14.module_el8.10.0-4500-deadbeef-r1"
+
+
+def test_wave2_mysql57_percona_recipe_watch_spdx_vex_and_el8_srpm_manifest(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from openels.models import PerconaMysqlUpstreamSpec, has_almalinux_base_image
+    from openels.watch import (
+        PerconaMysqlWatchResult,
+        format_percona_immutable_tag,
+        parse_percona_release_notes_index,
+        watch_percona_mysql_recipe,
+    )
+
+    m57 = load_recipe(repo_root / "recipes" / "mysql" / "5.7.yaml")
+    assert isinstance(m57, MysqlRecipe)
+    assert m57.is_percona_source()
+    assert has_almalinux_base_image(m57)
+    assert not is_almalinux_recipe(m57)
+    assert isinstance(m57.upstream, PerconaMysqlUpstreamSpec)
+    assert m57.architectures == ["linux/amd64"]
+    assert m57.base_srpm_release_tag() == "srpms-almalinux8-771e3223b490"
+    assert m57.upstream.post_eol_cve_count == len(m57.upstream.explicit_cve_ids) == 7
+    assert format_percona_immutable_tag("5.7.44-60", 8, 2) == "5.7.44-60-el8-r2"
+
+    # Reject dishonest post_eol_cve_count mismatch or commit URL mismatch
+    raw_m57 = yaml.safe_load((repo_root / "recipes" / "mysql" / "5.7.yaml").read_text(encoding="utf-8"))
+    bad_cnt = copy.deepcopy(raw_m57)
+    bad_cnt["upstream"]["post_eol_cve_count"] = 74
+    with pytest.raises(ValidationError, match="honest CVE reporting"):
+        RECIPE_ADAPTER.validate_python(bad_cnt)
+
+    bad_url = copy.deepcopy(raw_m57)
+    bad_url["upstream"]["source_archive"]["url"] = "https://github.com/percona/percona-server/archive/0000000000000000000000000000000000000000.tar.gz"
+    with pytest.raises(ValidationError, match="must pin exact commit SHA"):
+        RECIPE_ADAPTER.validate_python(bad_url)
+
+    # Rendered API contract & Dockerfile assertions
+    api_m57 = json.loads((repo_root / "api" / "v1" / "mysql" / "5.7.json").read_text(encoding="utf-8"))
+    assert api_m57["slug"] == "mysql-5.7"
+    assert api_m57["architectures"] == ["linux/amd64"]
+    assert api_m57["deduplicated_base_srpm_release_tag"] == "srpms-almalinux8-771e3223b490"
+    assert "source_lag_days" not in api_m57["upstream"]
+    lim_text = " ".join(api_m57["known_limitations"])
+    assert "quarterly" in lim_text.lower()
+    assert "TokuDB and RocksDB disabled" in lim_text
+    assert "OpenSSL 1.1.x" in lim_text
+    assert "mysql.ibd" in lim_text
+
+    df_m57 = (repo_root / "images" / "mysql" / "5.7" / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM docker.io/library/almalinux:8@sha256:768bedc30fe0a536" in df_m57
+    assert "FROM docker.io/library/almalinux:8-minimal@sha256:771e3223b490" in df_m57
+    assert "-DWITHOUT_TOKUDB=1" in df_m57
+    assert "-DWITH_ROCKSDB=0" in df_m57
+    assert "-DWITH_SSL=system" in df_m57
+    assert "PERCONA-NOTICE" in df_m57
+
+    # Dynamic Percona release notes index parser & pinned watch (mocked HTTP)
+    sample_index = '<a href="5.7.44-62.html">5.7.44-62</a><a href="5.7.44-61.html">5.7.44-61</a><a href="5.7.44-60.html">5.7.44-60</a>'
+    assert parse_percona_release_notes_index(sample_index, "5.7.44") == [
+        (62, "5.7.44-62"),
+        (61, "5.7.44-61"),
+        (60, "5.7.44-60"),
+    ]
+
+    def pub_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("release-notes_index.html"):
+            return httpx.Response(200, text=sample_index)
+        if request.url.path.endswith("5.7.44-62.html"):
+            return httpx.Response(200, text="<p>Release date: December 16, 2026</p>")
+        return httpx.Response(404)
+
+    gh_client = httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(500)))
+    pub_client = httpx.Client(transport=httpx.MockTransport(pub_handler))
+    res = watch_percona_mysql_recipe(gh_client, pub_client, "recipes/mysql/5.7.yaml", m57, pinned_only=True)
+    assert isinstance(res, PerconaMysqlWatchResult)
+    assert res.update_available is False
+    assert res.upstream_commercial_status == "ok"
+    assert res.latest_commercial_version == "5.7.44-62"
+    assert res.latest_commercial_date == "2026-12-16"
+    assert res.commercial_releases_ahead == 2
+    assert res.source_lag_days == 78
+    assert len(res.verified_fixed_cves) == 7
+
+    # Custom SPDX + OpenVEX + EL8 RPM Copyleft manifest for Percona MySQL 5.7
+    digest = "sha256:" + "d" * 64
+    base_spdx = {
+        "spdxVersion": "SPDX-2.3",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "documentDescribes": ["SPDXRef-Image"],
+        "packages": [],
+        "relationships": [],
+    }
+    merged = merge_custom_spdx(base_spdx, m57, "ghcr.io/web-casa/mysql-compat:5.7.44-60-el8-r1", digest)
+    assert any(p["SPDXID"] == "SPDXRef-OpenELS-mysql-compat-5-7" for p in merged["packages"])
+    vex = generate_openvex(
+        recipe=m57,
+        image_ref="ghcr.io/web-casa/mysql-compat:5.7.44-60-el8-r1",
+        image_digest=digest,
+        vuln_ids=res.explicit_cve_ids,
+        verified_fixed_ids=set(res.verified_fixed_cves),
+        advisory_details=res.advisory_details,
+    )
+    assert len(vex["statements"]) == 7
+    assert all(s["status"] == "fixed" for s in vex["statements"])
+
+    rpm_tsv = "bash\t0:4.4.20-6.el8_10\tx86_64\tbash-4.4.20-6.el8_10.src.rpm\tGPLv3+\n"
+    pkgs = parse_rpm_inspection_tsv(rpm_tsv)
+    srpm_idx = {
+        "base_image_digest": m57.base_image.digest,
+        "base_release_tag": m57.base_srpm_release_tag(),
+        "base_bundle_name": f"{m57.base_srpm_release_tag()}-copyleft-srpms.tar",
+        "base_bundle_sha256": "a" * 64,
+        "base_bundle_reused": True,
+        "app_release_tag": "mysql-5.7.44-60-el8-r1",
+        "incremental_bundle_name": None,
+        "incremental_bundle_sha256": None,
+        "srpms": [
+            {
+                "filename": "bash-4.4.20-6.el8_10.src.rpm",
+                "sha256": "b" * 64,
+                "size_bytes": 1234,
+                "repo_id": "baseos",
+                "layer": "base",
+                "downloaded_and_bundled": True,
+                "archive_release_tag": m57.base_srpm_release_tag(),
+                "archive_asset_name": f"{m57.base_srpm_release_tag()}-copyleft-srpms.tar",
+                "upstream_url": "https://vault.almalinux.org/8.10/BaseOS/Source/Packages/bash-4.4.20-6.el8_10.src.rpm",
+            }
+        ],
+    }
+    manifest = build_rpm_copyleft_source_manifest(
+        recipe=m57,
+        recipe_rel_path="recipes/mysql/5.7.yaml",
+        image_ref="ghcr.io/web-casa/mysql-compat:5.7.44-60-el8-r1",
+        image_digest=digest,
+        packages=pkgs,
+        srpm_archive_index=srpm_idx,
+        primary_source_sha256s={
+            m57.upstream.source_archive.filename: m57.upstream.source_archive.sha256,
+            m57.upstream.boost_archive.filename: m57.upstream.boost_archive.sha256,
+        },
+        require_complete_archive=True,
+    )
+    assert manifest["copyleft_srpms_archived_count"] == 1
+    assert manifest["copyleft_srpms_missing_archive_count"] == 0
+    assert len(manifest["primary_source_archives"]) == 2
+    assert manifest["deduplicated_base_srpm_release_tag"] == "srpms-almalinux8-771e3223b490"
+
+    # Base image update increments EL8 Percona tag cleanly
+    work = tmp_path / "repo_m57"
+    dst = work / "recipes/mysql/5.7.yaml"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text((repo_root / "recipes/mysql/5.7.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    base_rep = BaseWatchReport(
+        checked_at="2026-12-18T00:00:00Z",
+        updates=[
+            BaseImageUpdate(
+                recipe_path="recipes/mysql/5.7.yaml",
+                repository="docker.io/library/almalinux",
+                tag="8-minimal",
+                current_digest=m57.base_image.digest,
+                latest_digest="sha256:" + "9" * 64,
+                current_snapshot=None,
+                proposed_snapshot=None,
+                update_available=True,
+            )
+        ],
+    )
+    assert len(apply_base_report(work, base_rep)) == 1
+    m57_b = load_recipe(dst)
+    assert isinstance(m57_b, MysqlRecipe) and m57_b.tags.immutable == "5.7.44-60-el8-r2"
+

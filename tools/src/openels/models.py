@@ -70,6 +70,10 @@ ALLOWED_CHANGELOG_HOSTS = frozenset({"changelogs.ubuntu.com"})
 ALLOWED_ALMALINUX_REPO_HOSTS = frozenset({"repo.almalinux.org", "vault.almalinux.org"})
 ALLOWED_ALMALINUX_ERRATA_HOSTS = frozenset({"errata.almalinux.org"})
 ALLOWED_ALMALINUX_OVAL_HOSTS = frozenset({"repo.almalinux.org", "security.almalinux.org"})
+ALLOWED_PERCONA_DOCS_HOSTS = frozenset({"docs.percona.com"})
+ALLOWED_PERCONA_ARCHIVE_HOSTS = frozenset({"github.com", "codeload.github.com", "archives.boost.io"})
+PERCONA_TAG_RE = re.compile(r"^Percona-Server-\d+\.\d+\.\d+-\d+$")
+PERCONA_VER_RE = re.compile(r"^\d+\.\d+\.\d+-\d+$")
 ALLOWED_BASE_IMAGE_REPOS = frozenset(
     {
         "docker.io/library/ubuntu",
@@ -377,6 +381,147 @@ class MysqlTagsSpec(StrictModel):
         return tags
 
 
+class BuilderImageSpec(StrictModel):
+    repository: Literal["docker.io/library/almalinux"]
+    tag: Literal["8", "9", "10"]
+    digest: str
+
+    @field_validator("digest")
+    @classmethod
+    def validate_digest(cls, v: str) -> str:
+        if not DIGEST_RE.match(v):
+            raise ValueError(f"builder_image.digest must be a pinned sha256 digest, got: {v!r}")
+        return v
+
+
+class PinnedSourceArchiveRef(StrictModel):
+    filename: str = Field(..., min_length=3)
+    url: str
+    sha256: str
+
+    @field_validator("filename")
+    @classmethod
+    def validate_filename(cls, v: str) -> str:
+        if not SAFE_FILENAME_RE.match(v) or "/" in v or "\\" in v or ".." in v:
+            raise ValueError(f"Invalid archive filename (path traversal blocked): {v!r}")
+        return v
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, v: str) -> str:
+        return validate_strict_https_url(v, ALLOWED_PERCONA_ARCHIVE_HOSTS, "source archive URL")
+
+    @field_validator("sha256")
+    @classmethod
+    def validate_sha256(cls, v: str) -> str:
+        if not SHA256_HEX_RE.match(v):
+            raise ValueError(f"source archive sha256 must be 64-char hex, got: {v!r}")
+        return v
+
+
+class PerconaMysqlUpstreamSpec(StrictModel):
+    provider: str = Field(..., min_length=3)
+    maintenance_tier: Literal["community_post_eol_source"]
+    maintenance_note: str = Field(..., min_length=3)
+    repository: str
+    release_notes_index_url: str
+    tag: str
+    commit: str
+    tag_date: str
+    percona_version: str
+    upstream_base_version: str
+    eol_baseline_version: str
+    source_archive: PinnedSourceArchiveRef
+    boost_archive: PinnedSourceArchiveRef
+    post_eol_release_count: int = Field(..., ge=0)
+    explicit_cve_ids: list[str] = Field(default_factory=list)
+    post_eol_cve_count: int = Field(..., ge=0)
+    tracked_bug_fix_count: int = Field(..., ge=0)
+
+    @field_validator("provider", "maintenance_note")
+    @classmethod
+    def validate_free_text(cls, v: str) -> str:
+        return _validate_single_line_text(v, "upstream text field")
+
+    @field_validator("repository")
+    @classmethod
+    def validate_repo_url(cls, v: str) -> str:
+        v = v.rstrip("/")
+        if not GITHUB_REPO_URL_RE.match(v):
+            raise ValueError(f"upstream.repository must be a GitHub repo HTTPS URL, got: {v!r}")
+        return v
+
+    @field_validator("release_notes_index_url")
+    @classmethod
+    def validate_release_notes_url(cls, v: str) -> str:
+        return validate_strict_https_url(v, ALLOWED_PERCONA_DOCS_HOSTS, "release_notes_index_url")
+
+    @field_validator("tag")
+    @classmethod
+    def validate_tag(cls, v: str) -> str:
+        if not PERCONA_TAG_RE.match(v):
+            raise ValueError(f"upstream.tag must match Percona-Server-X.Y.Z-N, got: {v!r}")
+        return v
+
+    @field_validator("commit")
+    @classmethod
+    def validate_commit(cls, v: str) -> str:
+        if not COMMIT_RE.match(v):
+            raise ValueError(f"upstream.commit must be a 40-char git SHA, got: {v!r}")
+        return v
+
+    @field_validator("tag_date")
+    @classmethod
+    def validate_tag_date(cls, v: str) -> str:
+        return _validate_iso_timestamp(v, "tag_date")
+
+    @field_validator("percona_version", "eol_baseline_version")
+    @classmethod
+    def validate_percona_ver(cls, v: str) -> str:
+        if not PERCONA_VER_RE.match(v):
+            raise ValueError(f"Percona version must match X.Y.Z-N, got: {v!r}")
+        return v
+
+    @field_validator("upstream_base_version")
+    @classmethod
+    def validate_base_ver(cls, v: str) -> str:
+        if not UPSTREAM_BASE_VER_RE.match(v):
+            raise ValueError(f"Invalid upstream_base_version: {v!r}")
+        return v
+
+    @field_validator("explicit_cve_ids")
+    @classmethod
+    def validate_explicit_cves(cls, ids: list[str]) -> list[str]:
+        _validate_unique_list(ids, "explicit_cve_ids")
+        for cid in ids:
+            if not CVE_ID_RE.match(cid):
+                raise ValueError(f"Invalid CVE identifier in explicit_cve_ids: {cid!r}")
+        return ids
+
+    @model_validator(mode="after")
+    def validate_percona_invariants(self) -> PerconaMysqlUpstreamSpec:
+        expected_tag = f"Percona-Server-{self.percona_version}"
+        if self.tag != expected_tag:
+            raise ValueError(
+                f"upstream.tag ({self.tag!r}) must match Percona-Server-<percona_version> ({expected_tag!r})"
+            )
+        if not self.percona_version.startswith(f"{self.upstream_base_version}-"):
+            raise ValueError(
+                f"upstream.percona_version ({self.percona_version!r}) must start with "
+                f"{self.upstream_base_version!r} + '-'"
+            )
+        if self.commit not in self.source_archive.url:
+            raise ValueError(
+                f"upstream.source_archive.url ({self.source_archive.url!r}) must pin exact commit SHA {self.commit!r}"
+            )
+        if self.post_eol_cve_count != len(self.explicit_cve_ids):
+            raise ValueError(
+                f"upstream.post_eol_cve_count ({self.post_eol_cve_count}) must equal "
+                f"len(explicit_cve_ids) ({len(self.explicit_cve_ids)}) for honest CVE reporting"
+            )
+        return self
+
+
 class MysqlRecipe(StrictModel):
     schema_version: Literal[1]
     product_type: Literal["mysql"]
@@ -386,8 +531,9 @@ class MysqlRecipe(StrictModel):
     revision: int = Field(..., ge=1)
     architectures: list[Literal["linux/amd64", "linux/arm64"]] = Field(..., min_length=1)
     variants: list[Literal["standard"]] = Field(..., min_length=1)
-    base_image: BaseImageSpec
-    upstream: MysqlUpstreamSpec
+    builder_image: BuilderImageSpec | None = None
+    base_image: Union[BaseImageSpec, AlmalinuxBaseImageSpec]
+    upstream: Union[MysqlUpstreamSpec, PerconaMysqlUpstreamSpec]
     licensing: MysqlLicensingSpec
     tags: MysqlTagsSpec
 
@@ -419,27 +565,51 @@ class MysqlRecipe(StrictModel):
 
     @model_validator(mode="after")
     def validate_revision_tag_consistency(self) -> MysqlRecipe:
-        if self.base_image.repository != "docker.io/library/ubuntu":
-            raise ValueError(
-                f"MysqlRecipe requires Ubuntu base image, got: {self.base_image.repository!r}"
-            )
-        expected_codename = UBUNTU_TAG_TO_CODENAME.get(self.base_image.tag)
-        if expected_codename and self.upstream.series != expected_codename:
-            raise ValueError(
-                f"base_image.tag {self.base_image.tag!r} maps to Ubuntu {expected_codename!r}, "
-                f"which conflicts with upstream.series {self.upstream.series!r}"
-            )
-        if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
-            raise ValueError(
-                f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
-                f"must belong to series {self.series!r}"
-            )
-        pkg_up = extract_deb_upstream_version(self.upstream.package_version)
-        if not pkg_up.startswith(f"{self.series}."):
-            raise ValueError(
-                f"upstream.package_version ({self.upstream.package_version!r}) upstream segment "
-                f"{pkg_up!r} must belong to series {self.series!r}"
-            )
+        if isinstance(self.upstream, PerconaMysqlUpstreamSpec):
+            if not isinstance(self.base_image, AlmalinuxBaseImageSpec):
+                raise ValueError(
+                    "Percona-source MysqlRecipe requires AlmalinuxBaseImageSpec runtime base_image"
+                )
+            if self.builder_image is None:
+                raise ValueError("Percona-source MysqlRecipe requires a digest-pinned builder_image")
+            if self.builder_image.tag != str(self.base_image.el_major):
+                raise ValueError(
+                    f"builder_image.tag ({self.builder_image.tag!r}) must match base_image.el_major "
+                    f"({self.base_image.el_major})"
+                )
+            if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                    f"must belong to series {self.series!r}"
+                )
+        else:
+            if not isinstance(self.base_image, BaseImageSpec):
+                raise ValueError(
+                    "Ubuntu-backed MysqlRecipe requires BaseImageSpec (Ubuntu APT snapshot)"
+                )
+            if self.builder_image is not None:
+                raise ValueError("Ubuntu-backed MysqlRecipe must not declare builder_image")
+            if self.base_image.repository != "docker.io/library/ubuntu":
+                raise ValueError(
+                    f"MysqlRecipe requires Ubuntu base image, got: {self.base_image.repository!r}"
+                )
+            expected_codename = UBUNTU_TAG_TO_CODENAME.get(self.base_image.tag)
+            if expected_codename and self.upstream.series != expected_codename:
+                raise ValueError(
+                    f"base_image.tag {self.base_image.tag!r} maps to Ubuntu {expected_codename!r}, "
+                    f"which conflicts with upstream.series {self.upstream.series!r}"
+                )
+            if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                    f"must belong to series {self.series!r}"
+                )
+            pkg_up = extract_deb_upstream_version(self.upstream.package_version)
+            if not pkg_up.startswith(f"{self.series}."):
+                raise ValueError(
+                    f"upstream.package_version ({self.upstream.package_version!r}) upstream segment "
+                    f"{pkg_up!r} must belong to series {self.series!r}"
+                )
         expected_suffix = f"-r{self.revision}"
         if not self.tags.immutable.endswith(expected_suffix):
             raise ValueError(
@@ -449,6 +619,15 @@ class MysqlRecipe(StrictModel):
 
     def full_image_repo(self) -> str:
         return f"ghcr.io/{self.org}/{self.image_repo}"
+
+    def is_percona_source(self) -> bool:
+        return isinstance(self.upstream, PerconaMysqlUpstreamSpec)
+
+    def base_srpm_release_tag(self) -> str:
+        if not isinstance(self.base_image, AlmalinuxBaseImageSpec):
+            raise ValueError("base_srpm_release_tag() is only defined for AlmaLinux-backed MySQL recipes")
+        short_digest = self.base_image.digest.removeprefix("sha256:")[:12]
+        return f"srpms-almalinux{self.base_image.el_major}-{short_digest}"
 
 
 class ExtraPatchRef(StrictModel):
@@ -1584,7 +1763,13 @@ def is_almalinux_recipe(recipe: Recipe) -> bool:
     )
 
 
-# Resolve forward references for RedisRecipe Union[BaseImageSpec, AlmalinuxBaseImageSpec]
+def has_almalinux_base_image(recipe: Recipe) -> bool:
+    """Return True if the recipe uses an AlmaLinux minimal runtime base image (RPM or source-compiled)."""
+    return isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+
+
+# Resolve forward references for Union[BaseImageSpec, AlmalinuxBaseImageSpec]
+MysqlRecipe.model_rebuild()
 RedisRecipe.model_rebuild()
 
 
@@ -1604,6 +1789,32 @@ def validate_repo_references(repo_root: Path, recipe: Recipe) -> None:
         if not guard_file.is_file() or guard_file.stat().st_size == 0:
             raise FileNotFoundError(
                 f"Missing shared container guard library required by {recipe.product_type}: {guard_file}"
+            )
+    if isinstance(recipe, MysqlRecipe) and recipe.is_percona_source():
+        m_dir = (resolved_root / "images" / "mysql" / recipe.series).resolve()
+        required_docs = (
+            resolved_root / "images" / "common" / "LICENSE-APACHE-2.0",
+            m_dir / "docker-entrypoint.sh",
+            m_dir / "conf.d" / "99-openels-container.cnf",
+            m_dir / "LICENSE.GPLv2",
+            m_dir / "PERCONA-NOTICE",
+            m_dir / "SOURCE-OFFER.txt",
+        )
+        for doc in required_docs:
+            if not doc.is_file() or doc.stat().st_size == 0:
+                raise FileNotFoundError(
+                    f"Missing or empty Percona MySQL {recipe.series} artifact/legal document: {doc}"
+                )
+        offer_text = (m_dir / "SOURCE-OFFER.txt").read_text(encoding="utf-8")
+        if f"{recipe.licensing.written_offer_years}-Year Written Offer" not in offer_text and "three (3) years" not in offer_text:
+            raise ValueError(
+                f"{m_dir / 'SOURCE-OFFER.txt'} must document the "
+                f"{recipe.licensing.written_offer_years}-Year Written Offer"
+            )
+        if recipe.licensing.primary_license not in offer_text and "GPLv2" not in offer_text:
+            raise ValueError(
+                f"{m_dir / 'SOURCE-OFFER.txt'} must reference primary license "
+                f"{recipe.licensing.primary_license!r}"
             )
     if isinstance(recipe, PostgresRecipe):
         pg_dir = (resolved_root / "images" / "postgres" / recipe.series).resolve()

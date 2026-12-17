@@ -1,0 +1,30 @@
+INDEPENDENT COMMUNITY BUILD & TRADEMARK NON-AFFILIATION NOTICE
+
+This container image (ghcr.io/web-casa/mysql-compat:5.7) is an independent
+community build distributed by Pkgs.Work ELS / OpenELS
+(https://pkgs.work/els | https://github.com/web-casa/pkgswork-els).
+
+1. Upstream Public Source Provenance
+   - Server binaries are compiled solely from publicly released GPLv2 source
+     tags in https://github.com/percona/percona-server (specifically
+     Percona-Server-5.7.44-60, commit 2b0a7f32ac4a42ed348e0ab7f5b436726a87a292)
+     together with Boost 1.59.0 headers (Boost Software License 1.0) on
+     AlmaLinux 8 minimal.
+   - This project NEVER accesses, mirrors, or redistributes Percona's private
+     commercial Post-EOL binary repositories or subscription packages.
+
+2. Quarterly Source Release Lag Disclosure
+   - Percona publishes Post-EOL 5.7 source code to GitHub quarterly after its
+     commercial Post-EOL subscription binaries. Consequently, public source
+     tags used in this image may trail commercial Percona 5.7 releases by up
+     to approximately one quarter. No SLA parity with Percona commercial
+     support is offered or implied.
+
+3. Trademark Non-Affiliation
+   - Percona and Percona Server are trademarks or registered trademarks of
+     Percona LLC.
+   - MySQL is a registered trademark of Oracle Corporation.
+   - AlmaLinux is a trademark of the AlmaLinux OS Foundation; Red Hat is a
+     registered trademark of Red Hat, Inc.
+   - Pkgs.Work ELS / OpenELS is NOT affiliated with, sponsored by, or endorsed
+     by Percona LLC, Oracle Corporation, AlmaLinux OS Foundation, or Red Hat.

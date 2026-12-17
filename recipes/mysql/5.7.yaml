@@ -1,0 +1,69 @@
+schema_version: 1
+product_type: mysql
+series: "5.7"
+org: web-casa
+image_repo: mysql-compat
+revision: 1
+architectures:
+  - linux/amd64
+variants:
+  - standard
+builder_image:
+  repository: docker.io/library/almalinux
+  tag: "8"
+  digest: sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
+base_image:
+  repository: docker.io/library/almalinux
+  tag: 8-minimal
+  digest: sha256:771e3223b49005328247f22e21f41164dab2f5c3f80ba06f6f970cfd0fb3691a
+  el_major: 8
+  el_minor: "8.10"
+  glibc_version: "2.28"
+  openssl_series: "1.1"
+  gpg_key_url: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-8
+  gpg_key_fingerprint: BC5EDDCADF502C077F1582882AE81E8ACED7258B
+upstream:
+  provider: Percona Server 5.7 Post-EOL Public Source (Quarterly GitHub Tag)
+  maintenance_tier: community_post_eol_source
+  maintenance_note: >-
+    Source-compiled from verified public Percona-Server-5.7.44-60 GitHub tag on
+    AlmaLinux 8 minimal (EL8 OpenSSL 1.1.1k, classical TLS 1.2/1.3 only, no PQC).
+    Percona publishes Post-EOL 5.7 source code quarterly after commercial binaries
+    so public source tags may trail paid commercial releases by up to ~1 quarter.
+  repository: https://github.com/percona/percona-server
+  release_notes_index_url: https://docs.percona.com/percona-server/5.7/release-notes/release-notes_index.html
+  tag: Percona-Server-5.7.44-60
+  commit: 2b0a7f32ac4a42ed348e0ab7f5b436726a87a292
+  tag_date: "2026-09-29T10:56:23Z"
+  percona_version: 5.7.44-60
+  upstream_base_version: "5.7.44"
+  eol_baseline_version: 5.7.44-48
+  source_archive:
+    filename: percona-server-5.7.44-60.tar.gz
+    url: https://github.com/percona/percona-server/archive/2b0a7f32ac4a42ed348e0ab7f5b436726a87a292.tar.gz
+    sha256: fb0e6c08a8fadb50c079f29c928f4135583aeb68ff3f466d3a6afaffa54844a2
+  boost_archive:
+    filename: boost_1_59_0.tar.gz
+    url: https://archives.boost.io/release/1.59.0/source/boost_1_59_0.tar.gz
+    sha256: 47f11c8844e579d02691a607fbd32540104a9ac7a2534a8ddaef50daf502baac
+  post_eol_release_count: 12
+  explicit_cve_ids:
+    - CVE-2023-38545
+    - CVE-2023-5363
+    - CVE-2023-6129
+    - CVE-2024-0853
+    - CVE-2024-20963
+    - CVE-2024-5535
+    - CVE-2024-7264
+  post_eol_cve_count: 7
+  tracked_bug_fix_count: 74
+licensing:
+  primary_license: GPL-2.0-only
+  entrypoint_upstream: https://github.com/docker-library/mysql
+  entrypoint_commit: 4fc9c40422deb8748321f1a84ed1482881e681f6
+  written_offer_years: 3
+tags:
+  immutable: 5.7.44-60-el8-r1
+  floating:
+    - "5.7"
+    - "5.7.44"

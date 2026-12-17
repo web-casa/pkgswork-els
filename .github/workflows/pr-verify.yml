@@ -12,6 +12,7 @@ on:
         type: choice
         options:
           - all
+          - mysql-5.7
           - mysql-8.0
           - nginx-1.24
           - redis-6.2
@@ -168,7 +169,7 @@ jobs:
                       selected_postgres.update(postgres_series)
                       selected_python.update(python_series)
                       break
-                  if f.startswith(("recipes/mysql/", "images/mysql/", "tests/test_mysql80_container.py")):
+                  if f.startswith(("recipes/mysql/", "images/mysql/", "tests/test_mysql80_container.py", "tests/test_mysql57_container.py")):
                       selected_mysql.update(mysql_series)
                   if f.startswith(("recipes/nginx/", "images/nginx/", "tests/test_nginx_container.py")):
                       selected_nginx.update(nginx_series)
@@ -202,9 +203,13 @@ jobs:
                   "8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6",
               ),
           ]
+          mysql_by_series = {r.series: r for r in recipes if isinstance(r, MysqlRecipe)}
           include = []
           for s in sorted(selected_mysql):
+              r = mysql_by_series[s]
               for arch, runner, trivy_arch, trivy_sha, syft_arch, syft_sha in arches:
+                  if f"linux/{arch}" not in r.architectures:
+                      continue
                   include.append({
                       "stack_type": "mysql",
                       "series": s,
@@ -347,7 +352,7 @@ jobs:
         if: matrix.stack_type == 'mysql'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
-          context: images/mysql/${{ matrix.series }}
+          context: ${{ matrix.series == '5.7' && 'images' || format('images/mysql/{0}', matrix.series) }}
           file: images/mysql/${{ matrix.series }}/Dockerfile
           load: true
           tags: openels-pr/mysql-compat:${{ matrix.series }}
@@ -360,8 +365,13 @@ jobs:
           SERIES: ${{ matrix.series }}
         run: |
           set -eux
-          OPENELS_MYSQL80_IMAGE="openels-pr/mysql-compat:${SERIES}" \
-            uv run --project tools pytest -v -m container tests/test_mysql80_container.py
+          if [ "${SERIES}" = "5.7" ]; then
+            OPENELS_MYSQL57_IMAGE="openels-pr/mysql-compat:${SERIES}" \
+              uv run --project tools pytest -v -m container tests/test_mysql57_container.py
+          else
+            OPENELS_MYSQL80_IMAGE="openels-pr/mysql-compat:${SERIES}" \
+              uv run --project tools pytest -v -m container tests/test_mysql80_container.py
+          fi
 
       - name: Build Nginx ${{ matrix.series }} Compat image (native ${{ matrix.arch }})
         if: matrix.stack_type == 'nginx'
