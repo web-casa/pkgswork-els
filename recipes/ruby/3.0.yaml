@@ -1,0 +1,110 @@
+schema_version: 1
+product_type: ruby
+series: "3.0"
+org: web-casa
+image_repo: ruby-compat
+revision: 1
+architectures:
+  - linux/amd64
+  - linux/arm64
+variants:
+  - standard
+  - dev
+base_image:
+  repository: docker.io/library/almalinux
+  tag: 9-minimal
+  digest: sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e
+  el_major: 9
+  el_minor: "9.9"
+  glibc_version: "2.34"
+  openssl_series: "3.5"
+  gpg_key_url: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9
+  gpg_key_fingerprint: BF18AC2876178908D6E71267D36CB86CB86B3716
+upstream:
+  provider: AlmaLinux 9 AppStream (Full-Life)
+  maintenance_tier: tier1_enterprise_lts
+  maintenance_note: >-
+    Non-modular RHEL/AlmaLinux 9 Full-Life system Ruby 3.0 RPM stream with
+    enterprise security backports through 2032-05-31 and system OpenSSL 3.5.x
+    (supports hybrid PQC X25519MLKEM768; does not claim CNSA 2.0 compliance).
+  support_until: "2032-05"
+  source_name: ruby
+  repo_ids:
+    - appstream
+  module_stream: null
+  package_evr: 0:3.0.7-171.el9_9
+  upstream_base_version: "3.0.7"
+  eol_baseline_evr: 0:3.0.7-162.el9_4
+  errata_feed_url: https://errata.almalinux.org/9/errata.full.json
+  oval_url: https://security.almalinux.org/oval/org.almalinux.alsa-9.xml
+  locked_rpms:
+    - name: ruby
+      evr: 0:3.0.7-171.el9_9
+      arch: x86_64
+      repo_id: appstream
+      filename: ruby-3.0.7-171.el9_9.x86_64.rpm
+      sha256: 73b280a5926aa526efe1cae336ad36bdc036b438d1e2da52496c3b54a13a5659
+      srpm: ruby-3.0.7-171.el9_9.src.rpm
+    - name: ruby-libs
+      evr: 0:3.0.7-171.el9_9
+      arch: x86_64
+      repo_id: appstream
+      filename: ruby-libs-3.0.7-171.el9_9.x86_64.rpm
+      sha256: f0ef6cd3c71b6e815761758cafeb2815c378732239a1835a9078965e7acb78f1
+      srpm: ruby-3.0.7-171.el9_9.src.rpm
+    - name: ruby-devel
+      evr: 0:3.0.7-171.el9_9
+      arch: x86_64
+      repo_id: appstream
+      filename: ruby-devel-3.0.7-171.el9_9.x86_64.rpm
+      sha256: 19351ef08ea9ee77de15eebf1523a6abf0a88dc2e00d61e735c082009ea29167
+      srpm: ruby-3.0.7-171.el9_9.src.rpm
+    - name: ruby
+      evr: 0:3.0.7-171.el9_9
+      arch: aarch64
+      repo_id: appstream
+      filename: ruby-3.0.7-171.el9_9.aarch64.rpm
+      sha256: fb40a7465609779334611880c43d7256a822882dbcb68398754385cf43577b3e
+      srpm: ruby-3.0.7-171.el9_9.src.rpm
+    - name: ruby-libs
+      evr: 0:3.0.7-171.el9_9
+      arch: aarch64
+      repo_id: appstream
+      filename: ruby-libs-3.0.7-171.el9_9.aarch64.rpm
+      sha256: 6393bc9bb5886f00a0dabbdc130a2ebc0cb362c177e42dfd543f243e0a757293
+      srpm: ruby-3.0.7-171.el9_9.src.rpm
+    - name: ruby-devel
+      evr: 0:3.0.7-171.el9_9
+      arch: aarch64
+      repo_id: appstream
+      filename: ruby-devel-3.0.7-171.el9_9.aarch64.rpm
+      sha256: cca283f6edd8988dd35c7ab8e298100249c33361b241d87acfeeedb4a8c80202
+      srpm: ruby-3.0.7-171.el9_9.src.rpm
+  primary_srpm:
+    filename: ruby-3.0.7-171.el9_9.src.rpm
+    repo_id: appstream
+    url: https://vault.almalinux.org/9.9/AppStream/Source/Packages/ruby-3.0.7-171.el9_9.src.rpm
+    sha256: 9de89e624eca21b00b86de0ad620a35ea02c664f15bd75dd99db0499920b61d5
+  recent_alsas:
+    - ALSA-2026:102854
+    - ALSA-2026:96067
+    - ALSA-2026:72286
+    - ALSA-2026:33512
+    - ALSA-2026:18039
+    - ALSA-2024:10858
+  post_eol_cve_count: 10
+licensing:
+  primary_license: Ruby OR BSD-2-Clause
+  written_offer_years: 3
+tags:
+  standard:
+    immutable: 3.0.7-171.el9_9-r1
+    floating:
+      - "3.0"
+      - 3.0-slim
+      - 3.0-el9
+  dev:
+    immutable: 3.0.7-171.el9_9-dev-r1
+    floating:
+      - 3.0-dev
+      - 3.0-el9-dev

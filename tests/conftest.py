@@ -244,3 +244,31 @@ def python39_dev_image() -> str:
         timeout=900,
     )
     return tag
+
+
+@pytest.fixture(scope="session")
+def ruby30_standard_image() -> str:
+    override = os.environ.get("OPENELS_RUBY30_STANDARD_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/ruby-compat:3.0"
+    run_cmd(
+        ["docker", "build", "-f", "ruby/3.0/standard/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=900,
+    )
+    return tag
+
+
+@pytest.fixture(scope="session")
+def ruby30_dev_image() -> str:
+    override = os.environ.get("OPENELS_RUBY30_DEV_IMAGE")
+    if override:
+        return override
+    tag = "openels-test/ruby-compat:3.0-dev"
+    run_cmd(
+        ["docker", "build", "-f", "ruby/3.0/dev/Dockerfile", "-t", tag, "."],
+        cwd=REPO_ROOT / "images",
+        timeout=900,
+    )
+    return tag

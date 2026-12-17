@@ -1749,8 +1749,117 @@ class PythonRecipe(StrictModel):
         return list(self.tags[variant].floating)  # type: ignore[index]
 
 
+class RubyLicensingSpec(StrictModel):
+    primary_license: Literal["Ruby OR BSD-2-Clause"]
+    written_offer_years: int = Field(..., ge=3)
+
+
+class RubyRecipe(StrictModel):
+    schema_version: Literal[1]
+    product_type: Literal["ruby"]
+    series: str
+    org: str
+    image_repo: str
+    revision: int = Field(..., ge=1)
+    architectures: list[Literal["linux/amd64", "linux/arm64"]] = Field(..., min_length=1)
+    variants: list[Literal["standard", "dev"]] = Field(..., min_length=1)
+    base_image: AlmalinuxBaseImageSpec
+    upstream: AlmalinuxRpmUpstreamSpec
+    licensing: RubyLicensingSpec
+    tags: dict[Literal["standard", "dev"], MysqlTagsSpec]
+
+    @field_validator("series")
+    @classmethod
+    def validate_series(cls, v: str) -> str:
+        if not SERIES_RE.match(v):
+            raise ValueError(f"Ruby series must match MAJOR.MINOR (e.g. '3.0'), got: {v!r}")
+        return v
+
+    @field_validator("org", "image_repo")
+    @classmethod
+    def validate_repo(cls, v: str) -> str:
+        if not SAFE_REPO_RE.match(v):
+            raise ValueError(f"Invalid org/image_repo name: {v!r}")
+        return v
+
+    @field_validator("architectures")
+    @classmethod
+    def validate_unique_arches(
+        cls, v: list[Literal["linux/amd64", "linux/arm64"]]
+    ) -> list[Literal["linux/amd64", "linux/arm64"]]:
+        _validate_unique_list(list(v), "architectures")
+        return v
+
+    @field_validator("variants")
+    @classmethod
+    def validate_unique_variants(
+        cls, v: list[Literal["standard", "dev"]]
+    ) -> list[Literal["standard", "dev"]]:
+        _validate_unique_list(list(v), "variants")
+        return v
+
+    @model_validator(mode="after")
+    def validate_ruby_invariants(self) -> RubyRecipe:
+        if not self.upstream.upstream_base_version.startswith(f"{self.series}."):
+            raise ValueError(
+                f"upstream.upstream_base_version ({self.upstream.upstream_base_version!r}) "
+                f"must belong to Ruby series {self.series!r}"
+            )
+        if set(self.tags.keys()) != set(self.variants):
+            raise ValueError(
+                f"RubyRecipe tags keys {sorted(self.tags.keys())!r} must exactly match variants {sorted(self.variants)!r}"
+            )
+        expected_suffix = f"-r{self.revision}"
+        seen_tags: set[str] = set()
+        for variant in self.variants:
+            tspec = self.tags[variant]
+            if not tspec.immutable.endswith(expected_suffix):
+                raise ValueError(
+                    f"tags.{variant}.immutable ({tspec.immutable!r}) must end with {expected_suffix!r}"
+                )
+            for tag in [tspec.immutable, *tspec.floating]:
+                if tag in seen_tags:
+                    raise ValueError(f"Duplicate OCI tag across RubyRecipe variants: {tag!r}")
+                seen_tags.add(tag)
+
+        required_pkgs = ["ruby", "ruby-libs"]
+        if "dev" in self.variants:
+            required_pkgs.append("ruby-devel")
+        required_arches = [OCI_PLATFORM_TO_RPM_ARCH[a] for a in self.architectures]
+        by_pair = {(r.name, r.arch): r for r in self.upstream.locked_rpms}
+        for arch in required_arches:
+            for pkg in required_pkgs:
+                ref = by_pair.get((pkg, arch))
+                if ref is None:
+                    raise ValueError(
+                        f"RubyRecipe locked_rpms missing required package ({pkg!r}, {arch!r})"
+                    )
+                if ref.evr != self.upstream.package_evr:
+                    raise ValueError(
+                        f"locked_rpms {ref.filename!r} EVR {ref.evr!r} != package_evr {self.upstream.package_evr!r}"
+                    )
+                if ref.srpm != self.upstream.primary_srpm.filename:
+                    raise ValueError(
+                        f"locked_rpms {ref.filename!r} srpm {ref.srpm!r} != primary_srpm {self.upstream.primary_srpm.filename!r}"
+                    )
+        return self
+
+    def full_image_repo(self) -> str:
+        return f"ghcr.io/{self.org}/{self.image_repo}"
+
+    def base_srpm_release_tag(self) -> str:
+        short_digest = self.base_image.digest.removeprefix("sha256:")[:12]
+        return f"srpms-almalinux{self.base_image.el_major}-{short_digest}"
+
+    def immutable_tag(self, variant: str) -> str:
+        return self.tags[variant].immutable  # type: ignore[index]
+
+    def floating_tags(self, variant: str) -> list[str]:
+        return list(self.tags[variant].floating)  # type: ignore[index]
+
+
 Recipe = Annotated[
-    Union[MysqlRecipe, RuntimePhpRecipe, NginxRecipe, RedisRecipe, PostgresRecipe, PythonRecipe],
+    Union[MysqlRecipe, RuntimePhpRecipe, NginxRecipe, RedisRecipe, PostgresRecipe, PythonRecipe, RubyRecipe],
     Field(discriminator="product_type"),
 ]
 RECIPE_ADAPTER: TypeAdapter[Recipe] = TypeAdapter(Recipe)
@@ -1903,6 +2012,27 @@ def validate_repo_references(repo_root: Path, recipe: Recipe) -> None:
         if recipe.licensing.primary_license not in offer_text:
             raise ValueError(
                 f"{py_dir / 'SOURCE-OFFER.txt'} must reference primary license "
+                f"{recipe.licensing.primary_license!r}"
+            )
+    if isinstance(recipe, RubyRecipe):
+        rb_dir = (resolved_root / "images" / "ruby" / recipe.series).resolve()
+        required_docs = (
+            resolved_root / "images" / "common" / "LICENSE-APACHE-2.0",
+            rb_dir / "SOURCE-OFFER.txt",
+            rb_dir / "LICENSE.RUBY",
+        )
+        for doc in required_docs:
+            if not doc.is_file() or doc.stat().st_size == 0:
+                raise FileNotFoundError(f"Missing or empty Ruby artifact/legal document: {doc}")
+        offer_text = (rb_dir / "SOURCE-OFFER.txt").read_text(encoding="utf-8")
+        if f"{recipe.licensing.written_offer_years}-Year Written Offer" not in offer_text:
+            raise ValueError(
+                f"{rb_dir / 'SOURCE-OFFER.txt'} must document the "
+                f"{recipe.licensing.written_offer_years}-Year Written Offer"
+            )
+        if recipe.licensing.primary_license not in offer_text:
+            raise ValueError(
+                f"{rb_dir / 'SOURCE-OFFER.txt'} must reference primary license "
                 f"{recipe.licensing.primary_license!r}"
             )
     if isinstance(recipe, RuntimePhpRecipe):

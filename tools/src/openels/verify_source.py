@@ -34,6 +34,7 @@ from openels.models import (
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
+    RubyRecipe,
     atomic_write_text,
     has_almalinux_base_image,
     is_almalinux_recipe,
@@ -831,7 +832,7 @@ def verify_percona_mysql_sources(
 
 def _prepare_almalinux_keyring(
     client: httpx.Client,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | MysqlRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe,
     tmp_dir: Path,
 ) -> Path:
     if not has_almalinux_base_image(recipe):
@@ -847,7 +848,7 @@ def _prepare_almalinux_keyring(
 
 
 def verify_almalinux_sources(
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe,
     out_dir: Path | None = None,
     download: bool = False,
     require_gpg: bool = False,
@@ -1028,7 +1029,7 @@ def _build_deterministic_tar(src_files: list[tuple[str, Path]], out_tar: Path) -
 
 def archive_almalinux_copyleft_srpms(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | MysqlRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe,
     image_copyleft_srpms: set[str],
     base_copyleft_srpms: set[str],
     out_dir: Path,

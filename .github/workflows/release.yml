@@ -18,6 +18,7 @@ on:
           - postgres-12
           - postgres-13
           - python-3.9
+          - ruby-3.0
           - runtime-all
           - runtime-7.4
           - runtime-8.0
@@ -102,7 +103,7 @@ jobs:
           uv run --project tools python - <<'PY'
           import json, os, subprocess
           from pathlib import Path
-          from openels.models import MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RuntimePhpRecipe, is_almalinux_recipe, load_all_recipes
+          from openels.models import MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, is_almalinux_recipe, load_all_recipes
 
           stack = os.environ["INPUT_STACK"]
           skip_existing = os.environ.get("SKIP_EXISTING", "true").lower() == "true"
@@ -371,6 +372,54 @@ jobs:
                           "floating_map_json": json.dumps(flt_map),
                       })
 
+              elif isinstance(recipe, RubyRecipe):
+                  series_id = f"ruby-{recipe.series}"
+                  if stack not in ("all", series_id):
+                      continue
+                  matched_any_recipe = True
+                  repo = recipe.full_image_repo()
+                  rel_tag = f"ruby-{recipe.immutable_tag('standard')}"
+                  active_variants = []
+                  imm_map = {}
+                  flt_map = {}
+                  for variant in recipe.variants:
+                      imm = recipe.immutable_tag(variant)
+                      flts = recipe.floating_tags(variant)
+                      if tag_exists_fail_closed(repo, imm):
+                          if skip_existing:
+                              assert_release_published_before_skip(rel_tag, repo, imm)
+                              print(f"SKIP existing published immutable tag: {repo}:{imm} (Release {rel_tag})")
+                              continue
+                          raise SystemExit(f"ERROR: Immutable tag {repo}:{imm} already exists! Bump revision.")
+                      active_variants.append(variant)
+                      imm_map[variant] = imm
+                      flt_map[variant] = flts
+                      for arch, platform, runner in arch_runners:
+                          build_include.append({
+                              "series_id": series_id,
+                              "target": f"{series_id}-{variant}",
+                              "repo": repo,
+                              "arch": arch,
+                              "platform": platform,
+                              "runner": runner,
+                              "context": "images",
+                              "dockerfile": f"images/ruby/{recipe.series}/{variant}/Dockerfile",
+                          })
+                  if active_variants:
+                      series_include.append({
+                          "series_id": series_id,
+                          "product_type": "ruby",
+                          "series": recipe.series,
+                          "recipe_path": rel_recipe,
+                          "repo": repo,
+                          "variants_csv": ",".join(active_variants),
+                          "release_tag": rel_tag,
+                          "release_title": f"OpenELS Ruby {recipe.series} Compat ({rel_tag})",
+                          "base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                          "immutable_map_json": json.dumps(imm_map),
+                          "floating_map_json": json.dumps(flt_map),
+                      })
+
               elif isinstance(recipe, RuntimePhpRecipe):
                   series_id = f"runtime-{recipe.series}"
                   if stack not in ("all", "runtime-all", series_id):
@@ -455,6 +504,7 @@ jobs:
             redis-*) WATCH_TARGET="redis" ;;
             postgres-*) WATCH_TARGET="postgres" ;;
             python-*) WATCH_TARGET="python" ;;
+            ruby-*) WATCH_TARGET="ruby" ;;
             runtime-*) WATCH_TARGET="runtime-php" ;;
             *)
               echo "ERROR: Unsupported stack input for watch target mapping: ${STACK_INPUT}" >&2
@@ -1126,6 +1176,75 @@ jobs:
                 --require-complete-archive \
                 --out "bundle/artifacts/${ART_PFX}.gpl-source-manifest.json"
             done
+          elif [ "${PRODUCT_TYPE}" = "ruby" ]; then
+            IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
+            ARCH_ARGS=(
+              --recipe "${RECIPE_PATH}"
+              --app-release-tag "${REL_TAG}"
+              --out-dir "bundle/artifacts/ruby-${SERIES}-srpms"
+            )
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              LTAG="openels-candidate/ruby-compat:${SERIES}-${V}"
+              docker_pull_retry "${REPO}@${DIG}"
+              docker tag "${REPO}@${DIG}" "${LTAG}"
+              test "$(docker inspect -f '{{.Architecture}}' "${LTAG}")" = "amd64"
+              ARCH_ARGS+=(--image-local-tag "${LTAG}")
+              if [ "${V}" = "standard" ]; then
+                export OPENELS_RUBY30_STANDARD_IMAGE="${LTAG}"
+              elif [ "${V}" = "dev" ]; then
+                export OPENELS_RUBY30_DEV_IMAGE="${LTAG}"
+              fi
+            done
+            uv run --project tools pytest -v -m container tests/test_ruby30_container.py
+
+            uv run --project tools openels verify-source \
+              --recipe "${RECIPE_PATH}" \
+              --out-dir "bundle/artifacts/ruby-${SERIES}-sources" \
+              --download \
+              --download-rpms \
+              --require-gpg
+
+            BASE_IMAGE_REF="$(uv run --project tools python -c "from pathlib import Path; from openels.models import load_recipe; r=load_recipe(Path('${RECIPE_PATH}')); print(f'{r.base_image.repository}:{r.base_image.tag}@{r.base_image.digest}')")"
+            docker_pull_retry "${BASE_IMAGE_REF}"
+
+            if [ -f bundle/existing-base-srpm-index.json ]; then
+              ARCH_ARGS+=(--existing-base-index bundle/existing-base-srpm-index.json)
+            fi
+            uv run --project tools openels archive-srpms "${ARCH_ARGS[@]}"
+
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r --arg v "$V" '.[$v]')"
+              LTAG="openels-candidate/ruby-compat:${SERIES}-${V}"
+              if [ "${V}" = "standard" ]; then
+                ART_PFX="ruby-${SERIES}"
+              else
+                ART_PFX="ruby-${SERIES}-${V}"
+              fi
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "bundle/artifacts/${ART_PFX}.trivy.json" "${LTAG}"
+              syft "docker:${LTAG}" -o "spdx-json=bundle/artifacts/${ART_PFX}.syft.spdx.json"
+              uv run --project tools openels sbom-vex \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --variant "${V}" \
+                --syft-spdx "bundle/artifacts/${ART_PFX}.syft.spdx.json" \
+                --watch-report bundle/watch-snapshot.json \
+                --out-spdx "bundle/artifacts/${ART_PFX}.spdx.json" \
+                --out-vex "bundle/artifacts/${ART_PFX}.openvex.json"
+              uv run --project tools openels gpl-manifest \
+                --repo-root . \
+                --recipe "${RECIPE_PATH}" \
+                --image-ref "${REPO}:${IMM}" \
+                --image-digest "${DIG}" \
+                --image-local-tag "${LTAG}" \
+                --primary-sha256sums "bundle/artifacts/ruby-${SERIES}-sources/SHA256SUMS" \
+                --srpm-archive-index "bundle/artifacts/ruby-${SERIES}-srpms/srpm-archive-index.json" \
+                --require-complete-archive \
+                --out "bundle/artifacts/${ART_PFX}.gpl-source-manifest.json"
+            done
           else
             KEY="${SERIES/./_}"
             IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
@@ -1326,6 +1445,31 @@ jobs:
                 ART_PFX="python-${SERIES}"
               else
                 ART_PFX="python-${SERIES}-${V}"
+              fi
+              trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
+                --format json -o "arm64-reports/${ART_PFX}.arm64.trivy.json" "${LTAG}"
+            done
+          elif [ "${PRODUCT_TYPE}" = "ruby" ]; then
+            IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              LTAG="openels-arm64/ruby-compat:${SERIES}-${V}"
+              docker_pull_retry "${REPO}@${DIG}"
+              docker tag "${REPO}@${DIG}" "${LTAG}"
+              test "$(docker inspect -f '{{.Architecture}}' "${LTAG}")" = "arm64"
+              if [ "${V}" = "standard" ]; then
+                export OPENELS_RUBY30_STANDARD_IMAGE="${LTAG}"
+              elif [ "${V}" = "dev" ]; then
+                export OPENELS_RUBY30_DEV_IMAGE="${LTAG}"
+              fi
+            done
+            uv run --project tools pytest -v -m container tests/test_ruby30_container.py
+            for V in "${VARIANTS[@]}"; do
+              LTAG="openels-arm64/ruby-compat:${SERIES}-${V}"
+              if [ "${V}" = "standard" ]; then
+                ART_PFX="ruby-${SERIES}"
+              else
+                ART_PFX="ruby-${SERIES}-${V}"
               fi
               trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
                 --format json -o "arm64-reports/${ART_PFX}.arm64.trivy.json" "${LTAG}"
@@ -1940,6 +2084,37 @@ jobs:
               bundle/artifacts/python-${SERIES}-sources/rpms/aarch64/*.rpm
             )
             INC_TAR="bundle/artifacts/python-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
+            if [ -f "${INC_TAR}" ]; then
+              FILES+=("${INC_TAR}")
+            fi
+          elif [ "${PRODUCT_TYPE}" = "ruby" ]; then
+            ensure_almalinux_base_srpm_release "bundle/artifacts/ruby-${SERIES}-srpms"
+            for V in "${VARIANTS[@]}"; do
+              DIG="$(jq -r --arg v "$V" '.[$v]' bundle/digests.json)"
+              IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r --arg v "$V" '.[$v]')"
+              printf -- '- `%s` (`%s`): `%s@%s`\n' "${V}" "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
+              if [ "${V}" = "standard" ]; then
+                ART_PFX="ruby-${SERIES}"
+              else
+                ART_PFX="ruby-${SERIES}-${V}"
+              fi
+              FILES+=(
+                "bundle/artifacts/${ART_PFX}.spdx.json"
+                "bundle/artifacts/${ART_PFX}.openvex.json"
+                "bundle/artifacts/${ART_PFX}.gpl-source-manifest.json"
+                "bundle/artifacts/${ART_PFX}.trivy.json"
+                "bundle/artifacts/${ART_PFX}.arm64.trivy.json"
+              )
+            done
+            printf '\nIncludes GPG-verified AlmaLinux 9 Full-Life Ruby %s (`Ruby OR BSD-2-Clause`, `standard` + `dev` variants) source RPM and locked dual-arch binary RPMs, 100%% Copyleft SRPM archival across both variants (deduplicated base archive `%s` + incremental Copyleft SRPM bundle), structured SPDX/Fedora `gpl-source-manifest.json`, merged SPDX 2.3 SBOM, Errata+OVAL cross-checked OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Linked against AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+            FILES+=(
+              "bundle/artifacts/ruby-${SERIES}-srpms/srpm-archive-index.json"
+              "bundle/artifacts/ruby-${SERIES}-sources/SHA256SUMS"
+              bundle/artifacts/ruby-${SERIES}-sources/*.src.rpm
+              bundle/artifacts/ruby-${SERIES}-sources/rpms/x86_64/*.rpm
+              bundle/artifacts/ruby-${SERIES}-sources/rpms/aarch64/*.rpm
+            )
+            INC_TAR="bundle/artifacts/ruby-${SERIES}-srpms/${REL_TAG}-incremental-copyleft-srpms.tar"
             if [ -f "${INC_TAR}" ]; then
               FILES+=("${INC_TAR}")
             fi

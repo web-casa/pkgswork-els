@@ -20,6 +20,7 @@ on:
           - postgres-12
           - postgres-13
           - python-3.9
+          - ruby-3.0
           - runtime-all
           - runtime-7.4
           - runtime-8.0
@@ -98,7 +99,7 @@ jobs:
           uv run --project tools python - <<'PY'
           import json, os, subprocess
           from pathlib import Path
-          from openels.models import MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RuntimePhpRecipe, load_all_recipes
+          from openels.models import MysqlRecipe, NginxRecipe, PostgresRecipe, PythonRecipe, RedisRecipe, RubyRecipe, RuntimePhpRecipe, load_all_recipes
 
           recipes = [r for _, r in load_all_recipes(Path("."))]
           php_series = sorted(r.series for r in recipes if isinstance(r, RuntimePhpRecipe))
@@ -107,6 +108,7 @@ jobs:
           redis_series = sorted(r.series for r in recipes if isinstance(r, RedisRecipe))
           postgres_series = sorted(r.series for r in recipes if isinstance(r, PostgresRecipe))
           python_series = sorted(r.series for r in recipes if isinstance(r, PythonRecipe))
+          ruby_series = sorted(r.series for r in recipes if isinstance(r, RubyRecipe))
 
           event = os.environ["EVENT_NAME"]
           selected_mysql: set[str] = set()
@@ -115,6 +117,7 @@ jobs:
           selected_redis: set[str] = set()
           selected_postgres: set[str] = set()
           selected_python: set[str] = set()
+          selected_ruby: set[str] = set()
 
           if event == "workflow_dispatch":
               st = os.environ.get("INPUT_STACK", "all")
@@ -125,6 +128,7 @@ jobs:
                   selected_redis.update(redis_series)
                   selected_postgres.update(postgres_series)
                   selected_python.update(python_series)
+                  selected_ruby.update(ruby_series)
               elif st.startswith("mysql-"):
                   selected_mysql.add(st.removeprefix("mysql-"))
               elif st.startswith("nginx-"):
@@ -135,6 +139,8 @@ jobs:
                   selected_postgres.add(st.removeprefix("postgres-"))
               elif st.startswith("python-"):
                   selected_python.add(st.removeprefix("python-"))
+              elif st.startswith("ruby-"):
+                  selected_ruby.add(st.removeprefix("ruby-"))
               elif st == "runtime-all":
                   selected_php.update(php_series)
               elif st.startswith("runtime-"):
@@ -146,11 +152,13 @@ jobs:
               valid_redis = selected_redis & set(redis_series)
               valid_postgres = selected_postgres & set(postgres_series)
               valid_python = selected_python & set(python_series)
+              valid_ruby = selected_ruby & set(ruby_series)
               valid_php = selected_php & set(php_series)
               if (valid_mysql != selected_mysql or valid_nginx != selected_nginx
                   or valid_redis != selected_redis or valid_postgres != selected_postgres
-                  or valid_python != selected_python or valid_php != selected_php
-                  or not (valid_mysql or valid_nginx or valid_redis or valid_postgres or valid_python or valid_php)):
+                  or valid_python != selected_python or valid_ruby != selected_ruby
+                  or valid_php != selected_php
+                  or not (valid_mysql or valid_nginx or valid_redis or valid_postgres or valid_python or valid_ruby or valid_php)):
                   raise SystemExit(f"ERROR: Stack input {st!r} did not match any committed recipe")
           else:
               base_ref = os.environ.get("BASE_REF", "main")
@@ -168,6 +176,7 @@ jobs:
                       selected_redis.update(redis_series)
                       selected_postgres.update(postgres_series)
                       selected_python.update(python_series)
+                      selected_ruby.update(ruby_series)
                       break
                   if f.startswith(("recipes/mysql/", "images/mysql/", "tests/test_mysql80_container.py", "tests/test_mysql57_container.py")):
                       selected_mysql.update(mysql_series)
@@ -179,6 +188,8 @@ jobs:
                       selected_postgres.update(postgres_series)
                   if f.startswith(("recipes/python/", "images/python/", "tests/test_python39_container.py")):
                       selected_python.update(python_series)
+                  if f.startswith(("recipes/ruby/", "images/ruby/", "tests/test_ruby30_container.py")):
+                      selected_ruby.update(ruby_series)
                   if f.startswith(("images/runtime-php/templates/", "images/runtime-php/common/", "tests/test_runtime_php_container.py")):
                       selected_php.update(php_series)
                   for s in php_series:
@@ -279,6 +290,19 @@ jobs:
                       "stack_type": "python",
                       "series": s,
                       "label": f"python-{s}",
+                      "arch": arch,
+                      "runner": runner,
+                      "trivy_arch": trivy_arch,
+                      "trivy_sha256": trivy_sha,
+                      "syft_arch": syft_arch,
+                      "syft_sha256": syft_sha,
+                  })
+          for s in sorted(selected_ruby):
+              for arch, runner, trivy_arch, trivy_sha, syft_arch, syft_sha in arches:
+                  include.append({
+                      "stack_type": "ruby",
+                      "series": s,
+                      "label": f"ruby-{s}",
                       "arch": arch,
                       "runner": runner,
                       "trivy_arch": trivy_arch,
@@ -474,6 +498,38 @@ jobs:
           OPENELS_PYTHON39_STANDARD_IMAGE="openels-pr/python-compat:${SERIES}" \
             OPENELS_PYTHON39_DEV_IMAGE="openels-pr/python-compat:${SERIES}-dev" \
             uv run --project tools pytest -v -m container tests/test_python39_container.py
+
+      - name: Build Ruby ${{ matrix.series }} standard image (native ${{ matrix.arch }})
+        if: matrix.stack_type == 'ruby'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: images
+          file: images/ruby/${{ matrix.series }}/standard/Dockerfile
+          load: true
+          tags: openels-pr/ruby-compat:${{ matrix.series }}
+          cache-from: type=gha,scope=ruby-${{ matrix.series }}-standard-${{ matrix.arch }}
+          cache-to: ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && format('type=gha,mode=max,scope=ruby-{0}-standard-{1}', matrix.series, matrix.arch) || '' }}
+
+      - name: Build Ruby ${{ matrix.series }} dev image (native ${{ matrix.arch }})
+        if: matrix.stack_type == 'ruby'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: images
+          file: images/ruby/${{ matrix.series }}/dev/Dockerfile
+          load: true
+          tags: openels-pr/ruby-compat:${{ matrix.series }}-dev
+          cache-from: type=gha,scope=ruby-${{ matrix.series }}-dev-${{ matrix.arch }}
+          cache-to: ${{ (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && format('type=gha,mode=max,scope=ruby-{0}-dev-{1}', matrix.series, matrix.arch) || '' }}
+
+      - name: Run Ruby ${{ matrix.series }} G1-G5 QA suite (standard + dev)
+        if: matrix.stack_type == 'ruby'
+        env:
+          SERIES: ${{ matrix.series }}
+        run: |
+          set -eux
+          OPENELS_RUBY30_STANDARD_IMAGE="openels-pr/ruby-compat:${SERIES}" \
+            OPENELS_RUBY30_DEV_IMAGE="openels-pr/ruby-compat:${SERIES}-dev" \
+            uv run --project tools pytest -v -m container tests/test_ruby30_container.py
 
       - name: Build OpenELS for PHP ${{ matrix.series }} CLI image (native ${{ matrix.arch }})
         if: matrix.stack_type == 'runtime-php'

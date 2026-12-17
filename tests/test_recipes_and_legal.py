@@ -1309,7 +1309,7 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "web-casa/pkgswork-els" in catalog["oidc_identity_regex"]
 
     stacks = catalog["stacks"]
-    assert len(stacks) == 12
+    assert len(stacks) == 13
     expected_slugs = {
         "mysql-5.7",
         "mysql-8.0",
@@ -1319,6 +1319,7 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
         "python-3.9",
         "redis-6.2",
         "redis-7.0",
+        "ruby-3.0",
         "php-7.4",
         "php-8.0",
         "php-8.1",
@@ -1356,6 +1357,7 @@ def test_api_v1_contract_and_ssot_doc_consistency(repo_root: Path) -> None:
     assert "### Planned Phase 3–4 Stacks" in legal_md
     assert "images/mysql/8.0/SOURCE-OFFER.txt" in legal_md
     assert "images/mysql/5.7/SOURCE-OFFER.txt" in legal_md
+    assert "images/ruby/3.0/SOURCE-OFFER.txt" in legal_md
     assert "images/runtime-php/common/SOURCE-OFFER.txt" in legal_md
     assert "PHASE2_4_MULTI_ELS_PLAN.md" in legal_md
     assert "LEGAL_AND_COMPLIANCE.md" in phase2_md
@@ -2740,4 +2742,144 @@ def test_wave2_mysql57_percona_recipe_watch_spdx_vex_and_el8_srpm_manifest(
     assert len(apply_base_report(work, base_rep)) == 1
     m57_b = load_recipe(dst)
     assert isinstance(m57_b, MysqlRecipe) and m57_b.tags.immutable == "5.7.44-60-el8-r2"
+
+
+def test_wave2_el9_ruby30_dual_variant_models_render_watch_and_vex(
+    repo_root: Path, tmp_path: Path
+) -> None:
+    from openels.models import AlmalinuxLockedRpmRef, AlmalinuxSrpmRef, RubyRecipe, is_almalinux_recipe
+    from openels.watch import (
+        AlmalinuxWatchResult,
+        BaseImageUpdate,
+        BaseWatchReport,
+        WatchReport,
+        apply_base_report,
+        apply_watch_report,
+    )
+
+    rb30 = load_recipe(repo_root / "recipes" / "ruby" / "3.0.yaml")
+    assert isinstance(rb30, RubyRecipe)
+    assert is_almalinux_recipe(rb30)
+    assert rb30.base_image.el_major == 9
+    assert rb30.base_image.openssl_series == "3.5"
+    assert rb30.variants == ["standard", "dev"]
+    assert rb30.base_srpm_release_tag() == "srpms-almalinux9-4af44be4e5e2"
+    assert rb30.licensing.primary_license == "Ruby OR BSD-2-Clause"
+
+    # Rendered Dockerfiles isolate ruby-devel strictly to -dev variant
+    rb_std_df = (repo_root / "images" / "ruby" / "3.0" / "standard" / "Dockerfile").read_text(encoding="utf-8")
+    rb_dev_df = (repo_root / "images" / "ruby" / "3.0" / "dev" / "Dockerfile").read_text(encoding="utf-8")
+    assert "excludepkgs=ruby,ruby-libs,ruby-devel" in rb_std_df
+    assert "ruby-devel-3.0.7" not in rb_std_df
+    assert "ruby-devel-3.0.7" in rb_dev_df
+    assert "redhat-rpm-config" in rb_dev_df
+    assert "redhat-rpm-config" not in rb_std_df
+
+    # Reject missing ruby-devel when dev variant is declared
+    bad_rb = yaml.safe_load((repo_root / "recipes" / "ruby" / "3.0.yaml").read_text(encoding="utf-8"))
+    bad_rb["upstream"]["locked_rpms"] = [
+        r for r in bad_rb["upstream"]["locked_rpms"] if r["name"] != "ruby-devel"
+    ]
+    with pytest.raises(ValidationError, match="missing required package"):
+        RECIPE_ADAPTER.validate_python(bad_rb)
+
+    # OpenVEX & custom SPDX annotation for both variants
+    digest = "sha256:" + "e" * 64
+    base_spdx = {
+        "spdxVersion": "SPDX-2.3",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "documentDescribes": ["SPDXRef-Image"],
+        "packages": [],
+        "relationships": [],
+    }
+    for variant in ("standard", "dev"):
+        ref = f"{rb30.full_image_repo()}:{rb30.immutable_tag(variant)}"
+        merged = merge_custom_spdx(base_spdx, rb30, ref, digest, variant=variant)
+        assert any(f"OpenELS ruby 3.0 [{variant}] Compat" in a["comment"] for a in merged["annotations"])
+        vex = generate_openvex(
+            recipe=rb30,
+            image_ref=ref,
+            image_digest=digest,
+            vuln_ids=["CVE-2026-132825", "CVE-2026-80212"],
+            verified_fixed_ids={"CVE-2026-132825"},
+            advisory_details={"CVE-2026-132825": "ALSA-2026:102854 (OVAL verified)"},
+            variant=variant,
+        )
+        by_id = {s["vulnerability"]["name"]: s["status"] for s in vex["statements"]}
+        assert by_id == {"CVE-2026-132825": "fixed", "CVE-2026-80212": "under_investigation"}
+
+    # apply_watch_report & apply_base_report update both standard + dev immutable tags
+    work = tmp_path / "repo_rb30"
+    dst = work / "recipes" / "ruby" / "3.0.yaml"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text((repo_root / "recipes" / "ruby" / "3.0.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+
+    new_evr = "0:3.0.7-172.el9_9"
+    new_srpm = "ruby-3.0.7-172.el9_9.src.rpm"
+    wrep = WatchReport(
+        checked_at="2026-12-18T00:00:00Z",
+        ruby=[
+            AlmalinuxWatchResult(
+                recipe_path="recipes/ruby/3.0.yaml",
+                series="3.0",
+                el_major=9,
+                el_minor="9.9",
+                module_stream=None,
+                current_evr=rb30.upstream.package_evr,
+                latest_evr=new_evr,
+                evaluated_evr=new_evr,
+                update_available=True,
+                locked_rpms=[
+                    AlmalinuxLockedRpmRef(
+                        name=name,
+                        evr=new_evr,
+                        arch=arch,
+                        repo_id="appstream",
+                        filename=f"{name}-3.0.7-172.el9_9.{arch}.rpm",
+                        sha256="a" * 64,
+                        srpm=new_srpm,
+                    )
+                    for arch in ("x86_64", "aarch64")
+                    for name in ("ruby", "ruby-libs", "ruby-devel")
+                ],
+                primary_srpm=AlmalinuxSrpmRef(
+                    filename=new_srpm,
+                    repo_id="appstream",
+                    url=f"https://vault.almalinux.org/9.9/AppStream/Source/Packages/{new_srpm}",
+                    sha256="b" * 64,
+                ),
+                recent_alsas=["ALSA-2026:109999", *rb30.upstream.recent_alsas],
+                post_eol_cves=["CVE-2026-132825"],
+                verified_fixed_cves=["CVE-2026-132825"],
+                oval_cross_check={"CVE-2026-132825": "ALSA-2026:109999"},
+            )
+        ],
+    )
+    assert len(apply_watch_report(work, wrep)) == 1
+    rb_up = load_recipe(dst)
+    assert isinstance(rb_up, RubyRecipe)
+    assert rb_up.immutable_tag("standard") == "3.0.7-172.el9_9-r1"
+    assert rb_up.immutable_tag("dev") == "3.0.7-172.el9_9-dev-r1"
+
+    base_rep = BaseWatchReport(
+        checked_at="2026-12-19T00:00:00Z",
+        updates=[
+            BaseImageUpdate(
+                recipe_path="recipes/ruby/3.0.yaml",
+                repository="docker.io/library/almalinux",
+                tag="9-minimal",
+                current_digest=rb_up.base_image.digest,
+                latest_digest="sha256:" + "8" * 64,
+                current_snapshot=None,
+                proposed_snapshot=None,
+                update_available=True,
+            )
+        ],
+    )
+    assert len(apply_base_report(work, base_rep)) == 1
+    rb_b = load_recipe(dst)
+    assert isinstance(rb_b, RubyRecipe)
+    assert rb_b.immutable_tag("standard") == "3.0.7-172.el9_9-r2"
+    assert rb_b.immutable_tag("dev") == "3.0.7-172.el9_9-dev-r2"
+
 

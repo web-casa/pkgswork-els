@@ -15,6 +15,7 @@ from openels.models import (
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
+    RubyRecipe,
     RuntimePhpRecipe,
     atomic_write_text,
     load_all_recipes,
@@ -74,6 +75,8 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
     postgres_env = _make_jinja_env(postgres_tmpl_dir) if postgres_tmpl_dir.is_dir() else None
     python_tmpl_dir = repo_root / "images" / "python" / "templates"
     python_env = _make_jinja_env(python_tmpl_dir) if python_tmpl_dir.is_dir() else None
+    ruby_tmpl_dir = repo_root / "images" / "ruby" / "templates"
+    ruby_env = _make_jinja_env(ruby_tmpl_dir) if ruby_tmpl_dir.is_dir() else None
 
     for recipe_path, recipe in load_all_recipes(repo_root):
         validate_repo_references(repo_root, recipe)
@@ -672,6 +675,101 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     "floating_tags": floating_tags,
                     "upstream_provider": recipe.upstream.provider,
                     "detail_api": f"/api/els/v1/python/{recipe.series}.json",
+                    "repo_data_path": repo_data_path,
+                }
+            )
+
+        elif isinstance(recipe, RubyRecipe):
+            if ruby_env is None:
+                raise FileNotFoundError(
+                    f"Missing Ruby Dockerfile template directory: {ruby_tmpl_dir}"
+                )
+            tmpl = ruby_env.get_template("Dockerfile.j2")
+            variants_meta = []
+            immutable_tags = []
+            floating_tags = []
+
+            for variant in recipe.variants:
+                imm_tag = recipe.immutable_tag(variant)
+                flt_tags = recipe.floating_tags(variant)
+                immutable_tags.append(imm_tag)
+                floating_tags.extend(flt_tags)
+
+                dockerfile_content = tmpl.render(
+                    recipe=recipe,
+                    variant=variant,
+                    immutable_tag=imm_tag,
+                    floating_tags=flt_tags,
+                )
+                dockerfile_path = _assert_inside_repo(
+                    repo_root,
+                    repo_root / "images" / "ruby" / recipe.series / variant / "Dockerfile",
+                )
+                artifacts.append(RenderedArtifact(path=dockerfile_path, content=dockerfile_content))
+                variants_meta.append(
+                    {
+                        "variant": variant,
+                        "immutable_tag": imm_tag,
+                        "floating_tag": flt_tags[0],
+                        "floating_tags": flt_tags,
+                        "dockerfile": f"images/ruby/{recipe.series}/{variant}/Dockerfile",
+                    }
+                )
+
+            slug = f"ruby-{recipe.series}"
+            repo_data_path = f"api/v1/ruby/{recipe.series}.json"
+            api_payload = {
+                "schema_version": 1,
+                "slug": slug,
+                "product_type": recipe.product_type,
+                "series": recipe.series,
+                "recipe": rel_recipe,
+                "repository": recipe.full_image_repo(),
+                "architectures": recipe.architectures,
+                "variants": variants_meta,
+                "base_image": recipe.base_image.model_dump(),
+                "upstream": {
+                    "provider": recipe.upstream.provider,
+                    "maintenance_tier": recipe.upstream.maintenance_tier,
+                    "maintenance_note": recipe.upstream.maintenance_note,
+                    "support_until": recipe.upstream.support_until,
+                    "source_name": recipe.upstream.source_name,
+                    "repo_ids": recipe.upstream.repo_ids,
+                    "module_stream": recipe.upstream.module_stream,
+                    "package_evr": recipe.upstream.package_evr,
+                    "upstream_base_version": recipe.upstream.upstream_base_version,
+                    "eol_baseline_evr": recipe.upstream.eol_baseline_evr,
+                    "errata_feed_url": recipe.upstream.errata_feed_url,
+                    "oval_url": recipe.upstream.oval_url,
+                    "primary_srpm": recipe.upstream.primary_srpm.model_dump(),
+                    "recent_alsas": recipe.upstream.recent_alsas,
+                    "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                },
+                "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
+                "known_limitations": [
+                    f"Built from AlmaLinux {recipe.base_image.el_minor} system Ruby {recipe.series} ({recipe.upstream.package_evr}); security backports follow RHEL/AlmaLinux {recipe.base_image.el_major} Full-Life through {recipe.upstream.support_until}. Native C-extension gems (such as pg, mysql2, nokogiri, or puma) should be compiled in the `-dev` variant (includes ruby-devel, gcc, make, redhat-rpm-config) and copied into the slim runtime stage.",
+                    f"Linked against system OpenSSL {recipe.base_image.openssl_series}.x (`OpenSSL::OPENSSL_LIBRARY_VERSION`) supporting hybrid post-quantum TLS 1.3 key exchange (X25519MLKEM768) when peers negotiate it, mitigating harvest-now-decrypt-later (HNDL) risk; this does not constitute NSA CNSA 2.0 compliance.",
+                    "Ships system-maintained RubyGems, Bundler, and core stdlib gems (`bigdecimal`, `io-console`, `irb`, `json`, `psych`, `rake`); standard variant omits C compiler toolchains (`gcc`/`make`/`ruby-devel`) to minimize runtime attack surface.",
+                ],
+                "licensing": recipe.licensing.model_dump(),
+                "disclaimer": (
+                    f"Independent community build of Ruby {recipe.series}; "
+                    "not affiliated with or endorsed by the Ruby Association, Yukihiro Matsumoto, "
+                    "AlmaLinux OS Foundation, or Red Hat, Inc."
+                ),
+            }
+            api_path = _assert_inside_repo(repo_root, repo_root / repo_data_path)
+            artifacts.append(RenderedArtifact(path=api_path, content=_json_dumps(api_payload)))
+            catalog_entries.append(
+                {
+                    "slug": slug,
+                    "product_type": recipe.product_type,
+                    "series": recipe.series,
+                    "repository": recipe.full_image_repo(),
+                    "immutable_tags": immutable_tags,
+                    "floating_tags": floating_tags,
+                    "upstream_provider": recipe.upstream.provider,
+                    "detail_api": f"/api/els/v1/ruby/{recipe.series}.json",
                     "repo_data_path": repo_data_path,
                 }
             )

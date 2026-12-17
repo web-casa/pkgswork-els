@@ -20,6 +20,7 @@ from openels.models import (
     PythonRecipe,
     Recipe,
     RedisRecipe,
+    RubyRecipe,
     RuntimePhpRecipe,
     has_almalinux_base_image,
     is_almalinux_recipe,
@@ -184,7 +185,7 @@ def merge_custom_spdx(
         assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
         annotations = merged.setdefault("annotations", [])
         display_name = "PostgreSQL" if isinstance(recipe, PostgresRecipe) else recipe.product_type
-        variant_note = f" [{variant}]" if variant and isinstance(recipe, PythonRecipe) else ""
+        variant_note = f" [{variant}]" if variant and isinstance(recipe, (PythonRecipe, RubyRecipe)) else ""
         comment = (
             f"OpenELS {display_name} {recipe.series}{variant_note} Compat ({image_ref}@{image_digest}) "
             f"packaging {recipe.upstream.provider} "
@@ -292,7 +293,7 @@ def generate_openvex(
             {"distro": f"almalinux-{recipe.base_image.el_major}"},
         )
         upstream_ref = recipe.upstream.errata_feed_url
-        if isinstance(recipe, PythonRecipe):
+        if isinstance(recipe, (PythonRecipe, RubyRecipe)):
             doc_tag = recipe.immutable_tag(variant or recipe.variants[0])
         else:
             doc_tag = recipe.tags.immutable
@@ -643,7 +644,7 @@ def inspect_image_rpm_packages(local_image_tag: str) -> list[InstalledRpmPackage
 
 def build_rpm_copyleft_source_manifest(
     *,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | MysqlRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe | MysqlRecipe,
     recipe_rel_path: str,
     image_ref: str,
     image_digest: str,

@@ -56,6 +56,7 @@ from openels.models import (
     PythonRecipe,
     Recipe,
     RedisRecipe,
+    RubyRecipe,
     RuntimePhpRecipe,
     SourceFileRef,
     atomic_write_text,
@@ -556,6 +557,7 @@ class WatchReport(BaseModel):
     redis: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = Field(default_factory=list)
     postgres: list[AlmalinuxWatchResult] = Field(default_factory=list)
     python: list[AlmalinuxWatchResult] = Field(default_factory=list)
+    ruby: list[AlmalinuxWatchResult] = Field(default_factory=list)
 
     @property
     def has_updates(self) -> bool:
@@ -565,6 +567,7 @@ class WatchReport(BaseModel):
             or any(r.update_available for r in self.redis)
             or any(pg.update_available for pg in self.postgres)
             or any(py.update_available for py in self.python)
+            or any(rb.update_available for rb in self.ruby)
             or any(p.update_available and not p.history_rewritten for p in self.runtime_php)
         )
 
@@ -1477,7 +1480,7 @@ def _fetch_rpm_primary_for_watch(
 def watch_almalinux_recipe(
     client: httpx.Client,
     recipe_rel_path: str,
-    recipe: PostgresRecipe | RedisRecipe | PythonRecipe,
+    recipe: PostgresRecipe | RedisRecipe | PythonRecipe | RubyRecipe,
     *,
     pinned_only: bool = False,
 ) -> AlmalinuxWatchResult:
@@ -1940,7 +1943,7 @@ def watch_percona_mysql_recipe(
 
 def run_watch(
     repo_root: Path,
-    target: Literal["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python"] = "all",
+    target: Literal["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python", "ruby"] = "all",
     cross_check_limit: int = 25,
     *,
     pinned_only: bool = False,
@@ -1952,6 +1955,7 @@ def run_watch(
     redis_results: list[Union[DebianWatchResult, AlmalinuxWatchResult]] = []
     postgres_results: list[AlmalinuxWatchResult] = []
     python_results: list[AlmalinuxWatchResult] = []
+    ruby_results: list[AlmalinuxWatchResult] = []
     ghsa_cache: dict[str, tuple[int, dict[str, object] | None]] = {}
     ubuntu_usn_oval_cache: dict[str, UbuntuUsnOvalIndex] = {}
 
@@ -2033,6 +2037,15 @@ def run_watch(
                         pinned_only=pinned_only,
                     )
                 )
+            elif isinstance(recipe, RubyRecipe) and target in ("all", "ruby"):
+                ruby_results.append(
+                    watch_almalinux_recipe(
+                        public_client,
+                        rel,
+                        recipe,
+                        pinned_only=pinned_only,
+                    )
+                )
             elif isinstance(recipe, RuntimePhpRecipe) and target in ("all", "runtime-php"):
                 php_results.append(
                     watch_runtime_php_recipe(
@@ -2054,6 +2067,7 @@ def run_watch(
         redis=redis_results,
         postgres=postgres_results,
         python=python_results,
+        ruby=ruby_results,
     )
 
 
@@ -2100,6 +2114,7 @@ def apply_watch_report(
         *report.redis,
         *report.postgres,
         *report.python,
+        *report.ruby,
     ):
         if item.recipe_path in seen_paths:
             raise ValueError(f"Duplicate recipe_path in WatchReport: {item.recipe_path!r}")
@@ -2284,7 +2299,7 @@ def apply_watch_report(
 
     def _stage_almalinux_update(
         el_item: AlmalinuxWatchResult,
-        expected_product: Literal["postgres", "redis", "python"],
+        expected_product: Literal["postgres", "redis", "python", "ruby"],
     ) -> None:
         if not el_item.update_available:
             return
@@ -2319,7 +2334,7 @@ def apply_watch_report(
                 "missing locked_rpms or primary_srpm"
             )
         new_rev = 1
-        if isinstance(current_recipe, PythonRecipe):
+        if isinstance(current_recipe, (PythonRecipe, RubyRecipe)):
             if any(
                 format_el_variant_immutable_tag(el_item.latest_evr, v, new_rev)
                 == current_recipe.immutable_tag(v)
@@ -2398,6 +2413,9 @@ def apply_watch_report(
 
     for py in report.python:
         _stage_almalinux_update(py, "python")
+
+    for rb in report.ruby:
+        _stage_almalinux_update(rb, "ruby")
 
     # Phase 3: Commit all validated changes atomically
     updated: list[Path] = []
@@ -2559,7 +2577,7 @@ def apply_base_report(repo_root: Path, report: BaseWatchReport) -> list[Path]:
             raw["tags"]["immutable"] = format_mysql_immutable_tag(
                 current_recipe.upstream.package_version, new_rev
             )
-        elif isinstance(current_recipe, PythonRecipe):
+        elif isinstance(current_recipe, (PythonRecipe, RubyRecipe)):
             for v in current_recipe.variants:
                 raw["tags"][v]["immutable"] = format_el_variant_immutable_tag(
                     current_recipe.upstream.package_evr, v, new_rev

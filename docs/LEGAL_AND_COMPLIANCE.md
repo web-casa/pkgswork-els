@@ -8,7 +8,7 @@
 
 ## 1. Non-Affiliation Disclaimer
 
-OpenELS is an independent community open-source build project. It is **not affiliated with, sponsored by, or endorsed by** Oracle Corporation, Canonical Ltd., Debian Project, Red Hat Inc., AlmaLinux OS Foundation, PostgreSQL Global Development Group (PGDG), Python Software Foundation (PSF), F5 Inc. / NGINX, Redis Ltd., Percona LLC, The PHP Group, or CloudLinux / TuxCare. All third-party product names and trademarks remain the property of their respective owners and are used strictly for descriptive compatibility reference.
+OpenELS is an independent community open-source build project. It is **not affiliated with, sponsored by, or endorsed by** Oracle Corporation, Canonical Ltd., Debian Project, Red Hat Inc., AlmaLinux OS Foundation, PostgreSQL Global Development Group (PGDG), Python Software Foundation (PSF), Ruby Association, F5 Inc. / NGINX, Redis Ltd., Percona LLC, The PHP Group, or CloudLinux / TuxCare. All third-party product names and trademarks remain the property of their respective owners and are used strictly for descriptive compatibility reference.
 
 ---
 
@@ -57,6 +57,7 @@ OpenELS fulfills GPLv2 §2(a) and §3 obligations through three mandatory releas
      - Redis Compat images: [`images/redis/6.2/SOURCE-OFFER.txt`](../images/redis/6.2/SOURCE-OFFER.txt), [`images/redis/7.0/SOURCE-OFFER.txt`](../images/redis/7.0/SOURCE-OFFER.txt)
      - PostgreSQL Compat images: [`images/postgres/12/SOURCE-OFFER.txt`](../images/postgres/12/SOURCE-OFFER.txt), [`images/postgres/13/SOURCE-OFFER.txt`](../images/postgres/13/SOURCE-OFFER.txt)
      - Python Compat images: [`images/python/3.9/SOURCE-OFFER.txt`](../images/python/3.9/SOURCE-OFFER.txt)
+     - Ruby Compat images: [`images/ruby/3.0/SOURCE-OFFER.txt`](../images/ruby/3.0/SOURCE-OFFER.txt)
 
 ---
 
@@ -75,6 +76,7 @@ All new stacks introduced under [`docs/PHASE2_4_MULTI_ELS_PLAN.md`](./PHASE2_4_M
 | **PostgreSQL 13** *(AlmaLinux 9 Full-Life)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
 | **PostgreSQL 12** *(AlmaLinux 8 `postgresql:12` Full-Life)* | `PostgreSQL` | `docker-library/postgres` (`MIT`) + `openels-guard.sh` | `ghcr.io/web-casa/postgres-compat` (no PGDG endorsement or logo) |
 | **Python 3.9** *(AlmaLinux 9 Full-Life, `standard` + `dev`)* | `PSF-2.0` | Direct `CMD ["python3"]` (no custom entrypoint; `LICENSE.PSF` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/python-compat` (no PSF endorsement or logo) |
+| **Ruby 3.0** *(AlmaLinux 9 Full-Life, `standard` + `dev`)* | `Ruby OR BSD-2-Clause` | Direct `CMD ["irb"]` (no custom entrypoint; `LICENSE.RUBY` + `LICENSE-APACHE-2.0` shipped) | `ghcr.io/web-casa/ruby-compat` (no Ruby Association endorsement or logo) |
 | **MySQL 5.7** *(Percona Post-EOL public source on AlmaLinux 8 minimal, `linux/amd64`)* | `GPL-2.0-only` | `docker-library/mysql` (`GPL-2.0-only`, GPLv2 §2(a) modified header with `setpriv` + reverse 8.0 guard) | `ghcr.io/web-casa/mysql-compat:5.7` (no Oracle/Percona endorsement or logo; full Percona 5.7.44-60 + Boost 1.59.0 + 100% EL8 Copyleft SRPM archive) |
 
 ### Planned Phase 3–4 Stacks

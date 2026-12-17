@@ -141,6 +141,26 @@
       "repo_data_path": "api/v1/redis/7.0.json"
     },
     {
+      "slug": "ruby-3.0",
+      "product_type": "ruby",
+      "series": "3.0",
+      "repository": "ghcr.io/web-casa/ruby-compat",
+      "immutable_tags": [
+        "3.0.7-171.el9_9-r1",
+        "3.0.7-171.el9_9-dev-r1"
+      ],
+      "floating_tags": [
+        "3.0",
+        "3.0-slim",
+        "3.0-el9",
+        "3.0-dev",
+        "3.0-el9-dev"
+      ],
+      "upstream_provider": "AlmaLinux 9 AppStream (Full-Life)",
+      "detail_api": "/api/els/v1/ruby/3.0.json",
+      "repo_data_path": "api/v1/ruby/3.0.json"
+    },
+    {
       "slug": "php-7.4",
       "product_type": "runtime-php",
       "series": "7.4",

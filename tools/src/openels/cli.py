@@ -17,6 +17,7 @@ from openels.models import (
     PostgresRecipe,
     PythonRecipe,
     RedisRecipe,
+    RubyRecipe,
     RuntimePhpRecipe,
     atomic_write_text,
     has_almalinux_base_image,
@@ -307,6 +308,25 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
                     vuln_ids.extend(py.post_eol_cves)
                     verified_fixed_ids.update(py.verified_fixed_cves)
                     advisory_details.update(py.oval_cross_check)
+        elif isinstance(recipe, RubyRecipe):
+            recipe_path_norm = Path(args.recipe).as_posix()
+            for rb in wdata.ruby:
+                path_matches = recipe_path_norm.endswith(rb.recipe_path)
+                if rb.series == recipe.series and rb.module_stream == recipe.upstream.module_stream and path_matches:
+                    matched = True
+                    if (
+                        rb.current_evr != recipe.upstream.package_evr
+                        or rb.evaluated_evr != recipe.upstream.package_evr
+                    ):
+                        raise ValueError(
+                            f"Refusing OpenVEX generation for ruby/{recipe.series}: watch report "
+                            f"evaluated_evr={rb.evaluated_evr!r} / current_evr={rb.current_evr!r} "
+                            f"does not match recipe package_evr={recipe.upstream.package_evr!r}. "
+                            "Run `openels watch --pinned` to anchor VEX strictly to the built recipe."
+                        )
+                    vuln_ids.extend(rb.post_eol_cves)
+                    verified_fixed_ids.update(rb.verified_fixed_cves)
+                    advisory_details.update(rb.oval_cross_check)
         elif isinstance(recipe, RuntimePhpRecipe):
             for p in wdata.runtime_php:
                 if p.series == recipe.series:
@@ -383,7 +403,7 @@ def _cmd_gpl_manifest(args: argparse.Namespace) -> int:
     )
 
     if has_almalinux_base_image(recipe):
-        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, MysqlRecipe))
+        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe))
         if args.rpm_tsv:
             rpm_packages = parse_rpm_inspection_tsv(Path(args.rpm_tsv).read_text(encoding="utf-8"))
         elif args.image_local_tag:
@@ -446,7 +466,7 @@ def _cmd_archive_srpms(args: argparse.Namespace) -> int:
     recipe = load_recipe(Path(args.recipe))
     if not has_almalinux_base_image(recipe):
         raise ValueError(f"archive-srpms supports AlmaLinux-backed recipes only, got {recipe.product_type!r}")
-    assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, MysqlRecipe))
+    assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe, MysqlRecipe))
     assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
 
     img_pkgs = []
@@ -508,7 +528,7 @@ def _cmd_verify_source(args: argparse.Namespace) -> int:
             require_gpg=args.require_gpg,
         )
     elif is_almalinux_recipe(recipe):
-        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe))
+        assert isinstance(recipe, (PostgresRecipe, RedisRecipe, PythonRecipe, RubyRecipe))
         results = verify_almalinux_sources(
             recipe=recipe,
             out_dir=Path(args.out_dir) if args.out_dir else None,
@@ -552,7 +572,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_watch.add_argument("--repo-root", default=".", help="Path to OpenELS repository root.")
     p_watch.add_argument(
         "--target",
-        choices=["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python"],
+        choices=["all", "mysql", "runtime-php", "nginx", "redis", "postgres", "python", "ruby"],
         default="all",
     )
     p_watch.add_argument(

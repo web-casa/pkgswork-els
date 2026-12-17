@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "slug": "ruby-3.0",
+  "product_type": "ruby",
+  "series": "3.0",
+  "recipe": "recipes/ruby/3.0.yaml",
+  "repository": "ghcr.io/web-casa/ruby-compat",
+  "architectures": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "variants": [
+    {
+      "variant": "standard",
+      "immutable_tag": "3.0.7-171.el9_9-r1",
+      "floating_tag": "3.0",
+      "floating_tags": [
+        "3.0",
+        "3.0-slim",
+        "3.0-el9"
+      ],
+      "dockerfile": "images/ruby/3.0/standard/Dockerfile"
+    },
+    {
+      "variant": "dev",
+      "immutable_tag": "3.0.7-171.el9_9-dev-r1",
+      "floating_tag": "3.0-dev",
+      "floating_tags": [
+        "3.0-dev",
+        "3.0-el9-dev"
+      ],
+      "dockerfile": "images/ruby/3.0/dev/Dockerfile"
+    }
+  ],
+  "base_image": {
+    "repository": "docker.io/library/almalinux",
+    "tag": "9-minimal",
+    "digest": "sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e",
+    "el_major": 9,
+    "el_minor": "9.9",
+    "glibc_version": "2.34",
+    "openssl_series": "3.5",
+    "gpg_key_url": "https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9",
+    "gpg_key_fingerprint": "BF18AC2876178908D6E71267D36CB86CB86B3716"
+  },
+  "upstream": {
+    "provider": "AlmaLinux 9 AppStream (Full-Life)",
+    "maintenance_tier": "tier1_enterprise_lts",
+    "maintenance_note": "Non-modular RHEL/AlmaLinux 9 Full-Life system Ruby 3.0 RPM stream with enterprise security backports through 2032-05-31 and system OpenSSL 3.5.x (supports hybrid PQC X25519MLKEM768; does not claim CNSA 2.0 compliance).",
+    "support_until": "2032-05",
+    "source_name": "ruby",
+    "repo_ids": [
+      "appstream"
+    ],
+    "module_stream": null,
+    "package_evr": "0:3.0.7-171.el9_9",
+    "upstream_base_version": "3.0.7",
+    "eol_baseline_evr": "0:3.0.7-162.el9_4",
+    "errata_feed_url": "https://errata.almalinux.org/9/errata.full.json",
+    "oval_url": "https://security.almalinux.org/oval/org.almalinux.alsa-9.xml",
+    "primary_srpm": {
+      "filename": "ruby-3.0.7-171.el9_9.src.rpm",
+      "repo_id": "appstream",
+      "url": "https://vault.almalinux.org/9.9/AppStream/Source/Packages/ruby-3.0.7-171.el9_9.src.rpm",
+      "sha256": "9de89e624eca21b00b86de0ad620a35ea02c664f15bd75dd99db0499920b61d5"
+    },
+    "recent_alsas": [
+      "ALSA-2026:102854",
+      "ALSA-2026:96067",
+      "ALSA-2026:72286",
+      "ALSA-2026:33512",
+      "ALSA-2026:18039",
+      "ALSA-2024:10858"
+    ],
+    "post_eol_cve_count": 10
+  },
+  "deduplicated_base_srpm_release_tag": "srpms-almalinux9-4af44be4e5e2",
+  "known_limitations": [
+    "Built from AlmaLinux 9.9 system Ruby 3.0 (0:3.0.7-171.el9_9); security backports follow RHEL/AlmaLinux 9 Full-Life through 2032-05. Native C-extension gems (such as pg, mysql2, nokogiri, or puma) should be compiled in the `-dev` variant (includes ruby-devel, gcc, make, redhat-rpm-config) and copied into the slim runtime stage.",
+    "Linked against system OpenSSL 3.5.x (`OpenSSL::OPENSSL_LIBRARY_VERSION`) supporting hybrid post-quantum TLS 1.3 key exchange (X25519MLKEM768) when peers negotiate it, mitigating harvest-now-decrypt-later (HNDL) risk; this does not constitute NSA CNSA 2.0 compliance.",
+    "Ships system-maintained RubyGems, Bundler, and core stdlib gems (`bigdecimal`, `io-console`, `irb`, `json`, `psych`, `rake`); standard variant omits C compiler toolchains (`gcc`/`make`/`ruby-devel`) to minimize runtime attack surface."
+  ],
+  "licensing": {
+    "primary_license": "Ruby OR BSD-2-Clause",
+    "written_offer_years": 3
+  },
+  "disclaimer": "Independent community build of Ruby 3.0; not affiliated with or endorsed by the Ruby Association, Yukihiro Matsumoto, AlmaLinux OS Foundation, or Red Hat, Inc."
+}
