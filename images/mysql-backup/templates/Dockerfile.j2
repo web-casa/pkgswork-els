@@ -28,7 +28,6 @@ RUN set -eux; \
       perl \
       pkgconf-pkg-config \
       vim-common \
-      curl \
       openssl-devel \
       libcurl-devel \
       libaio-devel \
