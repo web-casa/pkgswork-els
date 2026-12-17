@@ -275,17 +275,20 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     ),
                     (
                         "The apache variant runs AlmaLinux 8 httpd with mpm_prefork + mod_php5 (libphp5.so), "
-                        "UID/GID 82 www-data (avoiding EL8 system group tape GID 33), /var/www/html DocumentRoot, and a drop-in apache2-foreground wrapper "
-                        "(Apache configuration files live under /etc/httpd rather than Debian /etc/apache2)."
+                        "standard EL8 privilege separation (root:root /run/httpd 0711 & /var/log/httpd 0700; "
+                        "UID/GID 82 www-data workers avoiding EL8 system group tape GID 33), /var/www/html DocumentRoot, "
+                        "and a drop-in apache2-foreground wrapper (Apache configuration files live under /etc/httpd rather than Debian /etc/apache2)."
                     ),
                     (
                         "Includes a 1-line SHA-256-locked mysqlnd compatibility patch (5.6/0001-mysqlnd-use-tls-any-client.patch) "
                         "switching mysqlnd_net.c from STREAM_CRYPTO_METHOD_TLS_CLIENT (TLS 1.0 only in PHP 5.6) to "
-                        "STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT so pdo_mysql/mysqli negotiate TLS 1.2/1.3 cleanly with modern MySQL 5.7/8.0 servers."
+                        "STREAM_CRYPTO_METHOD_TLS_ANY_CLIENT; under EL8 crypto-policies (MinProtocol=TLSv1.2), pdo_mysql/mysqli "
+                        "negotiate TLS 1.2/1.3 cleanly with modern MySQL 5.7/8.0 servers without SSLv2/SSLv3/TLS 1.0 fallback."
                     ),
                     (
                         "Includes a PHP 5.6-compatible docker-php-ext-enable script that writes explicit .so suffixes "
-                        "(required by PHP < 7.2) so `docker-php-ext-install mysql mysqli pdo_mysql opcache` works drop-in."
+                        "(required by PHP < 7.2) and intentionally preserves core -devel headers (openssl-devel, zlib-devel, "
+                        "libxml2-devel, libcurl-devel, readline-devel, sqlite-devel) so `docker-php-ext-install` and `pecl` work drop-in."
                     ),
                 ]
             elif not recipe.upstream.openssl3_native:
@@ -466,20 +469,35 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                         "security_tracker_url": recipe.upstream.security_tracker_url,
                         "recent_elas": recipe.upstream.recent_elas,
                         "explicit_cve_ids": recipe.upstream.explicit_cve_ids,
+                        "known_open_cves": recipe.upstream.known_open_cves,
                         "post_eol_cve_count": recipe.upstream.post_eol_cve_count,
+                        "expected_security_patches": recipe.upstream.expected_security_patches,
                     },
                     "deduplicated_base_srpm_release_tag": recipe.base_srpm_release_tag(),
                     "known_limitations": [
                         (
-                            f"Source-compiled on Full-Life AlmaLinux {recipe.base_image.el_minor} minimal (through 2032-05, "
-                            "zero EOL Debian 11 runtime packages) by applying all Freexian Debian 11 ELTS security patches "
-                            f"from {recipe.upstream.package_version} with --fuzz=0 on top of pre-RSALv2 BSD-3-Clause "
-                            f"Redis {recipe.upstream.upstream_base_version}."
+                            f"Source-compiled on Full-Life AlmaLinux {recipe.base_image.el_minor} minimal (EL{recipe.base_image.el_major} through 2032-05, "
+                            f"zero EOL Debian {recipe.upstream.suite} runtime packages) by applying all {len(recipe.upstream.expected_security_patches)} "
+                            f"allowlisted Freexian Debian {recipe.upstream.suite} ELTS security patches "
+                            f"(cumulative through {recipe.upstream.package_version}; latest advisory {recipe.upstream.recent_elas[0] if recipe.upstream.recent_elas else 'N/A'}) "
+                            f"with --fuzz=0 on top of pre-RSALv2 {recipe.licensing.primary_license} Redis {recipe.upstream.upstream_base_version}."
                         ),
                         (
                             f"{recipe.upstream.provider} is customer-driven best-effort maintenance through "
                             f"{recipe.upstream.support_until}; Freexian only backports fixes for packages covered by "
                             "participating ELTS customers and offers no commercial SLA to unsubscribed downstream users."
+                        ),
+                        *(
+                            [
+                                (
+                                    f"Known upstream-open CVEs in Debian {recipe.upstream.suite} ELTS marked vulnerable "
+                                    f"(no DSA, ignored/postponed) by Freexian tracker: {', '.join(recipe.upstream.known_open_cves)}. "
+                                    "Mitigate by disabling Lua EVAL/EVALSHA via Redis ACLs for untrusted clients, enabling "
+                                    "--tls-auth-clients yes when TLS is active, and isolating Redis to private networks."
+                                )
+                            ]
+                            if recipe.upstream.known_open_cves
+                            else []
                         ),
                         (
                             f"Linked against system OpenSSL {recipe.base_image.openssl_series}.x supporting hybrid "
@@ -490,9 +508,9 @@ def compute_rendered_artifacts(repo_root: Path) -> list[RenderedArtifact]:
                     "licensing": recipe.licensing.model_dump(),
                     "disclaimer": (
                         f"Independent community build of {recipe.licensing.primary_license} Redis {recipe.series} "
-                        "using publicly published Freexian Debian 11 ELTS source patches on AlmaLinux 9; "
-                        "not affiliated with or endorsed by Redis Ltd., Freexian SARL, the Debian Project, "
-                        "AlmaLinux OS Foundation, or Red Hat, Inc."
+                        f"using publicly published Freexian Debian {recipe.upstream.suite} ELTS source patches on "
+                        f"AlmaLinux {recipe.base_image.el_major}; not affiliated with or endorsed by Redis Ltd., "
+                        "Freexian SARL, the Debian Project, AlmaLinux OS Foundation, or Red Hat, Inc."
                     ),
                 }
             elif is_el:

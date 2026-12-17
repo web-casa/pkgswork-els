@@ -355,6 +355,8 @@ jobs:
                           continue
                       raise SystemExit(f"ERROR: Immutable tag {repo}:{imm} already exists! Bump revision.")
                   for arch, platform, runner in arch_runners:
+                      if platform not in recipe.architectures:
+                          continue
                       build_include.append({
                           "series_id": series_id,
                           "target": f"{series_id}-standard",
@@ -369,12 +371,23 @@ jobs:
                       "series_id": series_id,
                       "product_type": "redis",
                       "series": recipe.series,
+                      "upstream_kind": (
+                          "freexian_elts"
+                          if recipe.is_freexian_elts_source()
+                          else ("almalinux_rpm" if is_almalinux_recipe(recipe) else "debian_apt")
+                      ),
+                      "elts_package_version": recipe.upstream.package_version if recipe.is_freexian_elts_source() else "",
+                      "elts_patch_count": str(len(recipe.upstream.expected_security_patches)) if recipe.is_freexian_elts_source() else "",
+                      "elts_support_until": recipe.upstream.support_until if recipe.is_freexian_elts_source() else "",
+                      "elts_suite": recipe.upstream.suite if recipe.is_freexian_elts_source() else "",
+                      "elts_el_major": str(recipe.base_image.el_major) if recipe.is_freexian_elts_source() else "",
                       "recipe_path": rel_recipe,
                       "repo": repo,
                       "variants_csv": "standard",
+                      "architectures_csv": ",".join(a.split("/", 1)[1] for a in recipe.architectures),
                       "release_tag": f"redis-{imm}",
                       "release_title": (
-                          f"OpenELS Redis {recipe.series} Compat (BSD-3, Freexian ELTS + EL9) {imm}"
+                          f"OpenELS Redis {recipe.series} Compat (BSD-3, Freexian ELTS + EL{recipe.base_image.el_major}) {imm}"
                           if recipe.is_freexian_elts_source()
                           else f"OpenELS Redis {recipe.series} Compat (BSD-3) {imm}"
                       ),
@@ -543,6 +556,8 @@ jobs:
                       imm_map[variant] = imm
                       flt_map[variant] = [flt]
                       for arch, platform, runner in arch_runners:
+                          if platform not in recipe.architectures:
+                              continue
                           build_include.append({
                               "series_id": series_id,
                               "target": f"{series_id}-{variant}",
@@ -561,6 +576,7 @@ jobs:
                           "recipe_path": rel_recipe,
                           "repo": repo,
                           "variants_csv": ",".join(active_variants),
+                          "architectures_csv": ",".join(a.split("/", 1)[1] for a in recipe.architectures),
                           "release_tag": rel_tag,
                           "release_title": f"OpenELS for PHP {recipe.series} ({rel_tag})",
                           "base_srpm_release_tag": recipe.base_srpm_release_tag() if recipe.is_almalinux() else "",
@@ -573,6 +589,12 @@ jobs:
 
           for s_item in series_include:
               s_item.setdefault("architectures_csv", "amd64,arm64")
+              s_item.setdefault("upstream_kind", "")
+              s_item.setdefault("elts_package_version", "")
+              s_item.setdefault("elts_patch_count", "")
+              s_item.setdefault("elts_support_until", "")
+              s_item.setdefault("elts_suite", "")
+              s_item.setdefault("elts_el_major", "")
           arm64_series_include = [
               s_item for s_item in series_include if "arm64" in s_item["architectures_csv"].split(",")
           ]
@@ -939,6 +961,7 @@ jobs:
           SERIES_ID: ${{ matrix.series_id }}
           PRODUCT_TYPE: ${{ matrix.product_type }}
           SERIES: ${{ matrix.series }}
+          UPSTREAM_KIND: ${{ matrix.upstream_kind }}
           RECIPE_PATH: ${{ matrix.recipe_path }}
           REPO: ${{ matrix.repo }}
           REL_TAG: ${{ matrix.release_tag }}
@@ -1186,7 +1209,7 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "amd64"
-            if [ "${SERIES}" = "6.0" ]; then
+            if [ "${UPSTREAM_KIND}" = "freexian_elts" ]; then
               OPENELS_REDIS60_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis60_container.py
 
               uv run --project tools openels verify-source \
@@ -1497,7 +1520,7 @@ jobs:
                 --require-complete-archive \
                 --out "bundle/artifacts/${ART_PFX}.gpl-source-manifest.json"
             done
-          else
+          elif [ "${PRODUCT_TYPE}" = "runtime-php" ]; then
             KEY="${SERIES/./_}"
             IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
             for V in "${VARIANTS[@]}"; do
@@ -1571,6 +1594,9 @@ jobs:
                   --out "bundle/artifacts/runtime-${SERIES}-${V}.gpl-source-manifest.json"
               fi
             done
+          else
+            echo "ERROR: Unsupported PRODUCT_TYPE=${PRODUCT_TYPE} in verify-and-package" >&2
+            exit 1
           fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -1644,6 +1670,7 @@ jobs:
         env:
           PRODUCT_TYPE: ${{ matrix.product_type }}
           SERIES: ${{ matrix.series }}
+          UPSTREAM_KIND: ${{ matrix.upstream_kind }}
           REPO: ${{ matrix.repo }}
           BASE_SRPM_TAG: ${{ matrix.base_srpm_release_tag }}
           VARIANTS_CSV: ${{ matrix.variants_csv }}
@@ -1707,7 +1734,7 @@ jobs:
             docker_pull_retry "${REPO}@${DIG}"
             docker tag "${REPO}@${DIG}" "${LOCAL_TAG}"
             test "$(docker inspect -f '{{.Architecture}}' "${LOCAL_TAG}")" = "arm64"
-            if [ "${SERIES}" = "6.0" ]; then
+            if [ "${UPSTREAM_KIND}" = "freexian_elts" ]; then
               OPENELS_REDIS60_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis60_container.py
             elif [ -n "${BASE_SRPM_TAG}" ]; then
               OPENELS_REDIS62_IMAGE="${LOCAL_TAG}" uv run --project tools pytest -v -m container tests/test_redis62_container.py
@@ -1779,7 +1806,7 @@ jobs:
               trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
                 --format json -o "arm64-reports/${ART_PFX}.arm64.trivy.json" "${LTAG}"
             done
-          else
+          elif [ "${PRODUCT_TYPE}" = "runtime-php" ]; then
             KEY="${SERIES/./_}"
             IFS=',' read -ra VARIANTS <<< "${VARIANTS_CSV}"
             for V in "${VARIANTS[@]}"; do
@@ -1804,6 +1831,9 @@ jobs:
               trivy image --ignore-unfixed --severity CRITICAL,HIGH --exit-code 1 \
                 --format json -o "arm64-reports/runtime-${SERIES}-${V}.arm64.trivy.json" "${LTAG}"
             done
+          else
+            echo "ERROR: Unsupported PRODUCT_TYPE=${PRODUCT_TYPE} in verify-arm64-candidate" >&2
+            exit 1
           fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -2086,6 +2116,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PRODUCT_TYPE: ${{ matrix.product_type }}
           SERIES: ${{ matrix.series }}
+          UPSTREAM_KIND: ${{ matrix.upstream_kind }}
+          ELTS_PKG_VER: ${{ matrix.elts_package_version }}
+          ELTS_PATCH_COUNT: ${{ matrix.elts_patch_count }}
+          ELTS_SUPPORT_UNTIL: ${{ matrix.elts_support_until }}
+          ELTS_SUITE: ${{ matrix.elts_suite }}
+          ELTS_EL_MAJOR: ${{ matrix.elts_el_major }}
           REPO: ${{ matrix.repo }}
           VARIANTS_CSV: ${{ matrix.variants_csv }}
           ARCHES_CSV: ${{ matrix.architectures_csv }}
@@ -2340,10 +2376,10 @@ jobs:
           elif [ "${PRODUCT_TYPE}" = "redis" ]; then
             DIG="$(jq -r '.standard' bundle/digests.json)"
             IMM="$(echo "${IMMUTABLE_MAP_JSON}" | jq -r '.standard')"
-            if [ "${SERIES}" = "6.0" ]; then
+            if [ "${UPSTREAM_KIND}" = "freexian_elts" ]; then
               ensure_almalinux_base_srpm_release "bundle/artifacts/redis-${SERIES}-srpms"
               printf -- '- `%s`: `%s@%s`\n\n' "${IMM}" "${REPO}" "${DIG}" >> "${NOTES_FILE}"
-              printf 'Compiled from GPG-verified public Freexian Debian 11 ELTS BSD-3-Clause Redis %s source archives (`redis_6.0.16-1+deb11u10`, 16 post-EOL security patches applied with `--fuzz=0`, customer-driven `best_effort` tier through `2031-06-30`) on Full-Life AlmaLinux 9 minimal (`linux/amd64` + `linux/arm64`, OpenSSL `3.5.x` through `2032-05-31`, zero EOL Debian 11 runtime packages). Includes GPG-verified Freexian ELTS source archives (`.dsc`, `.orig.tar.gz`, `.debian.tar.xz`, `SHA256SUMS`), 100%% EL9 Copyleft SRPM archival (reusing `%s` + incremental EL9 bundle), structured SPDX/Fedora `gpl-source-manifest.json`, custom SPDX 2.3 SBOM, OpenVEX v0.2.0, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Linked against AlmaLinux 9 OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL when TLS is enabled; does not claim CNSA 2.0 compliance).\n' "${SERIES}" "${BASE_SRPM_TAG}" >> "${NOTES_FILE}"
+              printf 'Compiled from GPG-verified public Freexian Debian %s ELTS BSD-3-Clause Redis %s source archives (`%s`, %s allowlisted cumulative post-EOL security patches applied with `--fuzz=0`, customer-driven `best_effort` tier through `%s`) on Full-Life AlmaLinux %s minimal (`linux/amd64` + `linux/arm64`, OpenSSL `3.5.x` through `2032-05-31`, zero EOL Debian runtime packages). Includes GPG-verified Freexian ELTS source archives (`.dsc`, `.orig.tar.gz`, `.debian.tar.xz`, `SHA256SUMS`), 100%% EL%s Copyleft SRPM archival (reusing `%s` + incremental EL%s bundle), structured SPDX/Fedora `gpl-source-manifest.json`, custom SPDX 2.3 SBOM, OpenVEX v0.2.0 (including transparent disclosure of upstream-open ignored/postponed CVEs), and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Linked against AlmaLinux %s OpenSSL 3.5.x (hybrid PQC `X25519MLKEM768` mitigates HNDL when TLS is enabled; does not claim CNSA 2.0 compliance).\n' "${ELTS_SUITE}" "${SERIES}" "${ELTS_PKG_VER}" "${ELTS_PATCH_COUNT}" "${ELTS_SUPPORT_UNTIL}" "${ELTS_EL_MAJOR}" "${ELTS_EL_MAJOR}" "${BASE_SRPM_TAG}" "${ELTS_EL_MAJOR}" "${ELTS_EL_MAJOR}" >> "${NOTES_FILE}"
               FILES+=(
                 "bundle/artifacts/redis-${SERIES}.spdx.json"
                 "bundle/artifacts/redis-${SERIES}.openvex.json"
@@ -2478,7 +2514,7 @@ jobs:
             if [ -f "${INC_TAR}" ]; then
               FILES+=("${INC_TAR}")
             fi
-          else
+          elif [ "${PRODUCT_TYPE}" = "runtime-php" ]; then
             if [ -n "${BASE_SRPM_TAG}" ]; then
               ensure_almalinux_base_srpm_release "bundle/artifacts/runtime-${SERIES}-srpms"
             fi
@@ -2504,6 +2540,9 @@ jobs:
             else
               printf '\nIncludes custom SPDX 2.3 SBOM, recipe-pinned OpenVEX v0.2.0, full-image Multi-Arch GPL/LGPL source manifest, and native `amd64` + `arm64` Trivy OS scans (0 fixable CRITICAL/HIGH CVEs). Named "OpenELS for PHP" per PHP License 3.01 Clause 4 ("Foo for PHP").\n' >> "${NOTES_FILE}"
             fi
+          else
+            echo "ERROR: Unsupported PRODUCT_TYPE=${PRODUCT_TYPE} in publish-assets" >&2
+            exit 1
           fi
 
           # Support brand-new Releases, resumable draft recovery, and safe idempotent/non-clobbering variant backfills

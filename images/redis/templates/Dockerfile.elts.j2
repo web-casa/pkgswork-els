@@ -15,8 +15,8 @@ RUN set -eux; \
     microdnf install -y --setopt=install_weak_deps=0 --nodocs \
       diffutils \
       findutils \
+      gawk \
       gcc \
-      gnupg2 \
       gzip \
       make \
       openssl-devel \
@@ -27,53 +27,83 @@ RUN set -eux; \
       xz; \
     microdnf clean all; \
     mkdir -p /build/src /build/debian /staging/usr/local/bin /staging/usr/share/doc/openels; \
-    # 1. Download & verify pinned Freexian ELTS archive GPG key
-    curl --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -fsSL --retry 4 --retry-delay 2 \
-      -o /build/freexian-archive-key.gpg "{{ recipe.upstream.gpg_key_url }}"; \
-    echo "{{ recipe.upstream.gpg_key_sha256 }}  /build/freexian-archive-key.gpg" | sha256sum -c -; \
-    gpg --batch --import /build/freexian-archive-key.gpg; \
-    gpg --list-keys --with-colons | grep -q "{{ recipe.upstream.gpg_key_fingerprint }}"; \
-    # 2. Download & SHA-256 verify all pinned Freexian ELTS source files (.dsc, .orig.tar.gz, .debian.tar.xz)
+    # 1. Download & SHA-256 verify all pinned Freexian ELTS source files (.dsc, .orig.tar.gz, .debian.tar.xz).
+    #    Live GPG InRelease -> Sources.gz -> archive chain verification is enforced by `openels verify-source --require-gpg`
+    #    at CI release time; Dockerfile locks immutable SHA-256 checksums + cross-checks .dsc metadata for reproducible rebuilds.
 {% for sf in recipe.upstream.source_files %}
     curl --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 -fsSL --retry 4 --retry-delay 2 \
       -o "/build/{{ sf.filename }}" "{{ sf.url }}"; \
     echo "{{ sf.sha256 }}  /build/{{ sf.filename }}" | sha256sum -c -; \
 {% endfor %}
-    # 3. Extract upstream BSD-3-Clause source and apply all Freexian ELTS security patches strictly with --fuzz=0
+    # 2. Cross-check .dsc Source/Version and Checksums-Sha256 against the downloaded tarballs
+    dsc_file="$(find /build -maxdepth 1 -name '*.dsc' | head -n1)"; \
+    grep -Fxq "Source: {{ recipe.upstream.source_name }}" "$dsc_file"; \
+    grep -Fxq "Version: {{ recipe.upstream.package_version }}" "$dsc_file"; \
+    awk ' \
+      /^Checksums-Sha256:/ { in_s=1; next } \
+      in_s && /^ / { print $1 "  " $3; next } \
+      in_s { in_s=0 } \
+    ' "$dsc_file" > /build/dsc.sha256; \
+    test "$(wc -l < /build/dsc.sha256)" -ge 2; \
+    (cd /build && sha256sum -c /build/dsc.sha256); \
+    # 3. Extract upstream BSD-3-Clause source and verify exact allowlisted debian/patches/series before applying at --fuzz=0
     orig_tar="$(find /build -maxdepth 1 -name '*.orig.tar.*' | head -n1)"; \
     deb_tar="$(find /build -maxdepth 1 -name '*.debian.tar.*' | head -n1)"; \
     tar -xf "$orig_tar" --strip-components=1 -C /build/src; \
     tar -xf "$deb_tar" -C /build/debian; \
+    awk '{ sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); if ($0 != "") print }' \
+      /build/debian/debian/patches/series > /build/actual-series.txt; \
+    printf '%s\n' \
+{% for p in recipe.upstream.expected_skipped_debian_patches %}
+      "{{ p }}" \
+{% endfor %}
+      "{{ recipe.upstream.security_patch_boundary }}" \
+{% for p in recipe.upstream.expected_security_patches %}
+      "{{ p }}"{% if not loop.last %} \{% else %} > /build/expected-series.txt; \{% endif %}
+
+{% endfor %}
+    diff -u /build/expected-series.txt /build/actual-series.txt; \
     cd /build/src; \
     applied=0; \
-    in_security=0; \
-    while IFS= read -r p; do \
-      p="${p%%#*}"; \
-      p="${p//[[:space:]]/}"; \
-      [ -z "$p" ] && continue; \
-      if [ "$p" = "{{ recipe.upstream.security_patch_boundary }}" ]; then \
-        in_security=1; \
-        continue; \
-      fi; \
-      if [ "$in_security" -eq 0 ]; then \
-        echo "Skipping Debian-only distro packaging patch: $p"; \
-        continue; \
-      fi; \
-      echo "Applying Freexian ELTS security patch: $p"; \
+    for p in \
+{% for p in recipe.upstream.expected_security_patches %}
+      "{{ p }}"{% if not loop.last %} \{% else %}; do \{% endif %}
+
+{% endfor %}
+      echo "Applying allowlisted Freexian ELTS security patch: $p"; \
       patch -p1 --batch --forward --fuzz=0 < "/build/debian/debian/patches/${p}"; \
       applied=$((applied + 1)); \
-    done < /build/debian/debian/patches/series; \
-    test "${applied}" -ge {{ recipe.upstream.post_eol_cve_count }}; \
-    # 4. Compile with system EL{{ recipe.base_image.el_major }} OpenSSL {{ recipe.base_image.openssl_series }}.x TLS support and bundled jemalloc/lua/hiredis
-    make -j "$(nproc)" BUILD_TLS=yes USE_SYSTEMD=no MALLOC=jemalloc; \
-    make PREFIX=/staging/usr/local BUILD_TLS=yes USE_SYSTEMD=no MALLOC=jemalloc install; \
+    done; \
+    test "${applied}" -eq {{ recipe.upstream.expected_security_patches | length }}; \
+    # 4. Compile with system EL{{ recipe.base_image.el_major }} OpenSSL {{ recipe.base_image.openssl_series }}.x TLS support, bundled jemalloc/lua/hiredis, and ELF hardening
+    CFLAGS="-O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2" \
+    make -j "$(nproc)" \
+      BUILD_TLS=yes \
+      USE_SYSTEMD=no \
+      MALLOC=jemalloc \
+      OPTIMIZATION="-O2" \
+      REDIS_CFLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE" \
+      REDIS_LDFLAGS="-pie -Wl,-z,relro,-z,now"; \
+    CFLAGS="-O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2" \
+    make PREFIX=/staging/usr/local \
+      BUILD_TLS=yes \
+      USE_SYSTEMD=no \
+      MALLOC=jemalloc \
+      OPTIMIZATION="-O2" \
+      REDIS_CFLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE" \
+      REDIS_LDFLAGS="-pie -Wl,-z,relro,-z,now" \
+      install; \
+    readelf -hW /staging/usr/local/bin/redis-server | grep -q 'Type:[[:space:]]*DYN'; \
+    readelf -lW /staging/usr/local/bin/redis-server | grep -q 'GNU_RELRO'; \
+    readelf -dW /staging/usr/local/bin/redis-server | grep -q 'BIND_NOW'; \
     cp COPYING /staging/usr/share/doc/openels/LICENSE.REDIS-BSD3; \
     cp deps/hiredis/COPYING /staging/usr/share/doc/openels/COPYING-hiredis; \
     cp deps/jemalloc/COPYING /staging/usr/share/doc/openels/COPYING-jemalloc; \
     cp deps/lua/COPYRIGHT /staging/usr/share/doc/openels/COPYRIGHT-lua; \
+    cp /build/debian/debian/copyright /staging/usr/share/doc/openels/COPYRIGHT-debian; \
     cp /build/debian/debian/changelog /staging/usr/share/doc/openels/FREEXIAN-ELTS-CHANGELOG; \
-    strip --strip-unneeded /staging/usr/local/bin/redis-* || true; \
-    rm -rf /build/src /build/debian
+    find /staging/usr/local/bin -maxdepth 1 -type f -name 'redis-*' -exec strip --strip-unneeded {} +; \
+    rm -rf /build/src /build/debian /build/dsc.sha256 /build/actual-series.txt /build/expected-series.txt
 
 FROM {{ recipe.base_image.repository }}:{{ recipe.base_image.tag }}@{{ recipe.base_image.digest }}
 
@@ -104,15 +134,15 @@ RUN set -eux; \
       ca-certificates \
       gawk \
       libatomic \
-      openssl \
       openssl-libs \
       shadow-utils \
       tzdata \
       util-linux; \
-    microdnf clean all; \
-    rm -rf /var/cache/dnf /var/cache/yum; \
     groupadd --system --gid 999 redis; \
     useradd --system --uid 999 --gid 999 --home-dir /data --no-create-home --shell /sbin/nologin redis; \
+    microdnf remove -y shadow-utils; \
+    microdnf clean all; \
+    rm -rf /var/cache/dnf /var/cache/yum; \
     mkdir -p /data /usr/local/etc/redis /usr/share/doc/openels /usr/local/lib/openels; \
     chmod 0755 /usr/share/doc/openels /usr/local/lib/openels /usr/local/etc/redis; \
     chown -R redis:redis /data
@@ -131,9 +161,11 @@ RUN set -eux; \
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc {{ recipe.base_image.glibc_version | replace(".", "\\.") }}$'; \
     rpm -q --qf '%{VERSION}\n' openssl-libs | grep -Eq '^{{ recipe.base_image.openssl_series | replace(".", "\\.") }}\.'; \
     for bin in /usr/local/bin/redis-server /usr/local/bin/redis-cli /usr/local/bin/redis-sentinel /usr/local/bin/redis-benchmark; do \
-      ! ldd "$bin" 2>&1 | grep -q 'not found'; \
+      ldd_out="$(ldd "$bin")"; \
+      ! printf '%s\n' "$ldd_out" | grep -q 'not found'; \
     done; \
-    ldd /usr/local/bin/redis-server | grep -q 'libssl.so.3'; \
+    ldd_srv="$(ldd /usr/local/bin/redis-server)"; \
+    printf '%s\n' "$ldd_srv" | grep -q 'libssl.so.3'; \
     setpriv --reuid=999 --regid=999 --init-groups -- redis-server --version | grep -Fq 'v={{ recipe.upstream.upstream_base_version }}'
 
 VOLUME ["/data"]

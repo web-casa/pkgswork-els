@@ -3,7 +3,7 @@ product_type: redis
 series: "6.0"
 org: web-casa
 image_repo: redis-compat
-revision: 1
+revision: 2
 architectures:
   - linux/amd64
   - linux/arm64
@@ -24,9 +24,9 @@ upstream:
   maintenance_tier: customer_driven_elts
   maintenance_note: >-
     Source-compiled on Full-Life AlmaLinux 9 minimal (through 2032-05, zero EOL Debian 11 runtime
-    packages) from pre-RSALv2 BSD-3-Clause Redis 6.0.16 with all 16 Freexian Debian 11 ELTS
-    security patches (5:6.0.16-1+deb11u10, ELA-1831-1) applied at --fuzz=0; customer-driven
-    best-effort ELTS security maintenance through 2031-06.
+    packages) from pre-RSALv2 BSD-3-Clause Redis 6.0.16 with 16 cumulative Freexian Debian 11 ELTS
+    post-EOL security patches (deb11u3 through 5:6.0.16-1+deb11u10; latest advisory ELA-1831-1 for
+    CVE-2026-81934) applied at --fuzz=0; customer-driven best-effort ELTS maintenance through 2031-06.
   support_until: "2031-06"
   source_name: redis
   suite: bullseye
@@ -40,6 +40,32 @@ upstream:
   advisory_feed_url: https://www.freexian.com/lts/extended/updates/index.xml
   security_tracker_url: https://security-tracker.debian.org/tracker/source-package/redis
   security_patch_boundary: 0009-Send-the-readiness-notification-when-we-are-ready-to.patch
+  expected_skipped_debian_patches:
+    - 0001-fix-ftbfs-on-kfreebsd.patch
+    - debian-packaging/0003-dpkg-buildflags.patch
+    - debian-packaging/0007-Set-Debian-configuration-defaults.patch
+    - 0010-Use-get_current_dir_name-over-PATHMAX-etc.patch
+    - 0010-Add-support-for-USE_SYSTEM_JEMALLOC-flag.patch
+    - 0011-Add-support-for-a-USE_SYSTEM_LUA-flag.patch
+    - 0007-Add-support-for-a-USE_SYSTEM_HIREDIS-flag.patch
+    - debian-packaging/0008-Ensure-we-use-the-modules-for-third-party-libraries.patch
+  expected_security_patches:
+    - 0012-CVE-2023-45145.patch
+    - 0013-CVE-2023-28856.patch
+    - 0014-CVE-2023-25155.patch
+    - 0015-CVE-2022-36021.patch
+    - 0016-CVE-2022-24834.patch
+    - 0017-Avoid-integer-overflows-in-SETRANGE-and-SORT-CVE-202.patch
+    - 0018-Apply-security-fixes-for-CVEs-1114.patch
+    - 0019-Fix-LUA-garbage-collector-CVE-2024-46981-1513.patch
+    - 0020-Limiting-output-buffer-for-unauthenticated-client-CV.patch
+    - 0021-CVE-2025-32023.patch
+    - 0022-CVE-2025-48367.patch
+    - 0023-CVE-2025-46817.patch
+    - 0024-CVE-2025-46819.patch
+    - 0025-CVE-2025-49844.patch
+    - 0026-CVE-2026-66373.patch
+    - 0027-CVE-2026-81934.patch
   source_files:
     - filename: redis_6.0.16-1+deb11u10.dsc
       url: https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16-1+deb11u10.dsc
@@ -73,6 +99,15 @@ upstream:
     - CVE-2025-49844
     - CVE-2026-66373
     - CVE-2026-81934
+  known_open_cves:
+    - CVE-2021-31294
+    - CVE-2022-24735
+    - CVE-2022-24736
+    - CVE-2024-31449
+    - CVE-2025-46818
+    - CVE-2026-23631
+    - CVE-2026-82631
+    - CVE-2026-82677
   post_eol_cve_count: 16
 licensing:
   primary_license: BSD-3-Clause
@@ -80,7 +115,7 @@ licensing:
   entrypoint_commit: 6a0352007d6aee0155b1c026203a873268707611
   written_offer_years: 3
 tags:
-  immutable: 6.0.16-deb11u10-el9-r1
+  immutable: 6.0.16-deb11u10-el9-r2
   floating:
     - "6.0"
     - "6.0-el9"

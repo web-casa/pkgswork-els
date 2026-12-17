@@ -27,7 +27,7 @@ LABEL org.opencontainers.image.title="OpenELS for PHP 5.6 (apache)" \
       org.opencontainers.image.description="Independent community security-patched build (OpenELS for PHP 5.6) from remicollet/php-src-security (OpenSSL 1.1 EL8) (PHP-5.6-security-backports-openssl11) on AlmaLinux 8.10 minimal (EL8 OpenSSL 1.1.1k through 2029-05-31), drop-in compatible with legacy 5.6-apache container interfaces. Not affiliated with or endorsed by The PHP Group, AlmaLinux OS Foundation, or Red Hat, Inc." \
       org.opencontainers.image.url="https://pkgs.work/els" \
       org.opencontainers.image.source="https://github.com/web-casa/pkgswork-els" \
-      org.opencontainers.image.version="5.6.40-sec20261204-apache-r1" \
+      org.opencontainers.image.version="5.6.40-sec20261204-apache-r2" \
       org.opencontainers.image.licenses="PHP-3.01" \
       org.openels.licensing.scope="primary-runtime; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; 100% EL8 Copyleft SRPM archive published in GitHub Releases" \
       org.openels.upstream.provider="remicollet/php-src-security (OpenSSL 1.1 EL8)" \
@@ -80,7 +80,9 @@ RUN set -eux; \
 RUN set -eux; \
     printf 'LoadModule mpm_prefork_module modules/mod_mpm_prefork.so\n' > /etc/httpd/conf.modules.d/00-mpm.conf; \
     mkdir -p /run/httpd /var/log/httpd; \
-    chown -R www-data:www-data /run/httpd /var/log/httpd; \
+    chown root:root /run/httpd /var/log/httpd; \
+    chmod 0711 /run/httpd; \
+    chmod 0700 /var/log/httpd; \
     sed -ri 's/^User .*/User www-data/' /etc/httpd/conf/httpd.conf; \
     sed -ri 's/^Group .*/Group www-data/' /etc/httpd/conf/httpd.conf; \
     sed -ri 's|^#?ServerName .*|ServerName localhost|' /etc/httpd/conf/httpd.conf; \
@@ -95,6 +97,7 @@ COPY --chmod=0755 common/scripts/docker-php-ext-install /usr/local/bin/
 COPY --chmod=0755 5.6/scripts/docker-php-ext-enable /usr/local/bin/
 COPY --chmod=0755 5.6/scripts/apache2-foreground /usr/local/bin/
 COPY --chmod=0644 common/scripts/LICENSE.MIT /usr/share/doc/openels/DOCKER-SCRIPTS-LICENSE.MIT
+COPY --chmod=0644 common/LICENSE-APACHE-2.0 /usr/share/doc/openels/LICENSE-APACHE-2.0
 COPY --chmod=0644 common/SOURCE-OFFER.txt /usr/share/doc/openels/SOURCE-OFFER.txt
 COPY --chmod=0644 common/patches/5.6/ /tmp/openels-patches/5.6/
 COPY --chmod=0644 common/patches/MANIFEST.json /tmp/openels-patches/MANIFEST.json
@@ -133,7 +136,7 @@ RUN set -eux; \
     git fetch --depth 1 origin "4b327540305e4468802e752ed55db708277d9891"; \
     git checkout -q FETCH_HEAD; \
     test "$(git rev-parse HEAD)" = "4b327540305e4468802e752ed55db708277d9891"; \
-    echo "73c66c80d124e15385a8b8538acc99d7ea286ff25787d6936954f3b499b5cb29  /tmp/openels-patches/5.6/0001-mysqlnd-use-tls-any-client.patch" | sha256sum -c -; \
+    echo "644bb0dfc9d5d6e31a0524639b4a039d69b5af157b31c963bcffd12fd1bd5930  /tmp/openels-patches/5.6/0001-mysqlnd-use-tls-any-client.patch" | sha256sum -c -; \
     patch -p1 --batch --forward --fuzz=0 < "/tmp/openels-patches/5.6/0001-mysqlnd-use-tls-any-client.patch"; \
     cp /tmp/openels-patches/MANIFEST.json /usr/share/doc/openels/PATCH-MANIFEST.json; \
     rm -rf /tmp/openels-patches; \

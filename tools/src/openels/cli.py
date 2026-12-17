@@ -178,6 +178,7 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
     vuln_ids: list[str] = []
     verified_fixed_ids: set[str] = set()
     not_affected_ids: set[str] = set()
+    affected_ids: set[str] = set()
     advisory_details: dict[str, str] = {}
     if args.watch_report:
         wdata = WatchReport.model_validate(json.loads(Path(args.watch_report).read_text(encoding="utf-8")))
@@ -299,6 +300,7 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
                             )
                         vuln_ids.extend(r_elts.explicit_cve_ids)
                         verified_fixed_ids.update(r_elts.verified_fixed_cves)
+                        affected_ids.update(recipe.upstream.known_open_cves)
                         advisory_details.update(r_elts.advisory_details)
             elif is_almalinux_recipe(recipe):
                 assert isinstance(recipe.upstream, AlmalinuxRpmUpstreamSpec)
@@ -424,6 +426,7 @@ def _cmd_sbom_vex(args: argparse.Namespace) -> int:
         vuln_ids=vuln_ids,
         verified_fixed_ids=verified_fixed_ids,
         not_affected_ids=not_affected_ids,
+        affected_ids=affected_ids,
         advisory_details=advisory_details,
         variant=args.variant,
     )

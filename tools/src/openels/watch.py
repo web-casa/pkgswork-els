@@ -1587,6 +1587,12 @@ def parse_debian_sources_stanza(
                     files.append((parts[2], parts[0]))
         if pkg != source_name or not ver or not directory or not files:
             continue
+        if (
+            not re.match(r"^[A-Za-z0-9._/-]+$", directory)
+            or "\\" in directory
+            or any(seg in ("", ".", "..") for seg in directory.split("/"))
+        ):
+            raise ValueError(f"Unsafe Directory path in Freexian ELTS Sources stanza: {directory!r}")
         if series_prefix and not extract_deb_upstream_version(ver).startswith(f"{series_prefix}."):
             continue
         base = (
@@ -1722,6 +1728,12 @@ def parse_freexian_sources_stanza(
                 in_sha256 = False
         if pkg != source_name or not ver or not directory or not files:
             continue
+        if (
+            not re.match(r"^[A-Za-z0-9._/-]+$", directory)
+            or "\\" in directory
+            or any(seg in ("", ".", "..") for seg in directory.split("/"))
+        ):
+            raise ValueError(f"Unsafe Directory path in Freexian ELTS Sources stanza: {directory!r}")
         if series_prefix and not extract_deb_upstream_version(ver).startswith(f"{series_prefix}."):
             continue
         refs = [
@@ -1747,8 +1759,9 @@ def watch_freexian_elts_redis_recipe(
     up = recipe.upstream
     advisory_details = {
         cid: (
-            f"Backported in Freexian Debian {up.suite} ELTS {up.package_version} "
-            f"(applied with --fuzz=0 in openels-redis-compat-{recipe.series}; feed: {up.advisory_feed_url})"
+            f"Verified in GPG-signed Freexian Debian {up.suite} ELTS source archive {up.package_version} "
+            f"(debian/changelog & exact allowlisted patches applied with --fuzz=0 in "
+            f"openels-redis-compat-{recipe.series}; tracker: {up.security_tracker_url})"
         )
         for cid in up.explicit_cve_ids
     }
@@ -3081,45 +3094,14 @@ def apply_watch_report(
         if isinstance(r, FreexianEltsWatchResult):
             if not r.update_available:
                 continue
-            path = _resolve_recipe_path(repo_root, r.recipe_path)
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict) or raw.get("product_type") != "redis":
-                raise ValueError(f"Expected redis recipe at {r.recipe_path}")
-            current_recipe = RECIPE_ADAPTER.validate_python(raw)
-            if not isinstance(current_recipe, RedisRecipe) or not current_recipe.is_freexian_elts_source():
-                raise ValueError(f"Expected Freexian ELTS RedisRecipe at {r.recipe_path}")
-            assert isinstance(current_recipe.base_image, AlmalinuxBaseImageSpec)
-            assert isinstance(current_recipe.upstream, FreexianEltsSourceUpstreamSpec)
-            if current_recipe.series != r.series or current_recipe.upstream.package_version != r.current_version:
-                raise ValueError(f"Stale or mismatched Freexian ELTS redis watch report for {r.recipe_path}")
-            if compare_deb_versions(r.latest_version, current_recipe.upstream.package_version) <= 0:
-                raise ValueError(f"Refusing non-forward Freexian ELTS Redis update for {r.recipe_path}")
-            new_base_ver = extract_deb_upstream_version(r.latest_version)
-            if not new_base_ver.startswith(f"{current_recipe.series}."):
-                raise ValueError(
-                    f"Refusing cross-series Redis update for {r.recipe_path}: "
-                    f"{r.latest_version!r} does not match series {current_recipe.series!r}"
-                )
-            new_rev = 1
-            new_imm = format_freexian_elts_immutable_tag(
-                r.latest_version, current_recipe.base_image.el_major, new_rev
+            raise RuntimeError(
+                f"Refusing automatic apply-watch for Freexian ELTS source-compiled Redis {r.recipe_path}: "
+                f"{r.current_version} -> {r.latest_version}. "
+                "Freexian ELTS source updates require auditing the GPG-signed .debian.tar.* archive "
+                "(debian/patches/series and debian/changelog) and explicitly updating "
+                "expected_skipped_debian_patches, expected_security_patches, explicit_cve_ids, "
+                "post_eol_cve_count, and known_open_cves before pinning the new version."
             )
-            if new_imm == current_recipe.tags.immutable:
-                new_rev = current_recipe.revision + 1
-                new_imm = format_freexian_elts_immutable_tag(
-                    r.latest_version, current_recipe.base_image.el_major, new_rev
-                )
-            raw["revision"] = new_rev
-            raw["upstream"]["package_version"] = r.latest_version
-            raw["upstream"]["upstream_base_version"] = new_base_ver
-            raw["upstream"]["source_files"] = [sf.model_dump() for sf in r.source_files]
-            raw["upstream"]["recent_elas"] = r.recent_elas
-            raw["tags"]["immutable"] = new_imm
-            validated = RECIPE_ADAPTER.validate_python(raw)
-            if validated.series != path.stem:
-                raise ValueError(f"Series mismatch for {r.recipe_path}: {validated.series} != {path.stem}")
-            staged.append((path, yaml.safe_dump(raw, sort_keys=False, allow_unicode=True)))
-            continue
         if not r.update_available:
             continue
         path = _resolve_recipe_path(repo_root, r.recipe_path)

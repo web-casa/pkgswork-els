@@ -1,12 +1,16 @@
 #!/usr/bin/env sh
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: BSD-3-Clause AND Apache-2.0
+# Derived in part from docker-library/redis (BSD-3-Clause, commit 6a0352007d6aee0155b1c026203a873268707611;
+# verbatim upstream license shipped at /usr/share/doc/openels/DOCKER-REDIS-LICENSE).
+# Copyright (c) 2014 Docker, Inc. / docker-library contributors
 # Copyright (c) 2026 OpenELS Contributors
 #
 # Drop-in compatible container entrypoint for OpenELS Redis 6.0 Compat
 # (Freexian Debian 11 ELTS security patches compiled on AlmaLinux 9 Full-Life).
 # Implements official container argument conventions, resolves the real Redis
 # data directory (--dir / redis.conf dir / physical cwd), enforces fail-closed
-# foreign-volume protection via openels-guard.sh, and drops to UID/GID 999:999 via setpriv.
+# foreign-volume protection via openels-guard.sh, and drops to UID/GID 999:999 via setpriv
+# for both redis-server and redis-sentinel.
 
 set -e
 
@@ -72,10 +76,10 @@ resolve_redis_data_dir() {
   fi
 }
 
-# When running as root and launching redis-server, validate effective data dir ownership and drop privileges
-if [ "$1" = "redis-server" ] && [ "$(id -u)" = "0" ]; then
+# When running as root and launching redis-server or redis-sentinel, validate effective data dir ownership and drop privileges
+if { [ "$1" = "redis-server" ] || [ "$1" = "redis-sentinel" ]; } && [ "$(id -u)" = "0" ]; then
   data_dir="$(resolve_redis_data_dir "$@")"
-  openels_log_info "Validating Redis data directory ownership: $data_dir"
+  openels_log_info "Validating Redis data directory ownership ($1): $data_dir"
   openels_check_dir_ownership "$data_dir" 999 999 OPENELS_CHOWN_EXISTING_DATADIR
   openels_exec_as_user 999 999 "$@"
 fi

@@ -15,8 +15,8 @@ RUN set -eux; \
     microdnf install -y --setopt=install_weak_deps=0 --nodocs \
       diffutils \
       findutils \
+      gawk \
       gcc \
-      gnupg2 \
       gzip \
       make \
       openssl-devel \
@@ -27,13 +27,9 @@ RUN set -eux; \
       xz; \
     microdnf clean all; \
     mkdir -p /build/src /build/debian /staging/usr/local/bin /staging/usr/share/doc/openels; \
-    # 1. Download & verify pinned Freexian ELTS archive GPG key
-    curl --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 120 -fsSL --retry 4 --retry-delay 2 \
-      -o /build/freexian-archive-key.gpg "https://deb.freexian.com/extended-lts/archive-key.gpg"; \
-    echo "a0b22152fdf1942f49cc1559ec4598bae8d8954da9ed38662d15b97a60909db8  /build/freexian-archive-key.gpg" | sha256sum -c -; \
-    gpg --batch --import /build/freexian-archive-key.gpg; \
-    gpg --list-keys --with-colons | grep -q "AB597C4F6F3380BD4B2BEBC2A07310D369055D5A"; \
-    # 2. Download & SHA-256 verify all pinned Freexian ELTS source files (.dsc, .orig.tar.gz, .debian.tar.xz)
+    # 1. Download & SHA-256 verify all pinned Freexian ELTS source files (.dsc, .orig.tar.gz, .debian.tar.xz).
+    #    Live GPG InRelease -> Sources.gz -> archive chain verification is enforced by `openels verify-source --require-gpg`
+    #    at CI release time; Dockerfile locks immutable SHA-256 checksums + cross-checks .dsc metadata for reproducible rebuilds.
     curl --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 -fsSL --retry 4 --retry-delay 2 \
       -o "/build/redis_6.0.16-1+deb11u10.dsc" "https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16-1+deb11u10.dsc"; \
     echo "57a24ed7036b9e2757a319dc00ce9e3c4e859e47897050c4baea8c25ffd2d068  /build/redis_6.0.16-1+deb11u10.dsc" | sha256sum -c -; \
@@ -43,41 +39,104 @@ RUN set -eux; \
     curl --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 -fsSL --retry 4 --retry-delay 2 \
       -o "/build/redis_6.0.16-1+deb11u10.debian.tar.xz" "https://deb.freexian.com/extended-lts/pool/main/r/redis/redis_6.0.16-1+deb11u10.debian.tar.xz"; \
     echo "56eb4c939fa10e002019fa9566b84d12d3590e3897ea180cc8aca3bea952fe24  /build/redis_6.0.16-1+deb11u10.debian.tar.xz" | sha256sum -c -; \
-    # 3. Extract upstream BSD-3-Clause source and apply all Freexian ELTS security patches strictly with --fuzz=0
+    # 2. Cross-check .dsc Source/Version and Checksums-Sha256 against the downloaded tarballs
+    dsc_file="$(find /build -maxdepth 1 -name '*.dsc' | head -n1)"; \
+    grep -Fxq "Source: redis" "$dsc_file"; \
+    grep -Fxq "Version: 5:6.0.16-1+deb11u10" "$dsc_file"; \
+    awk ' \
+      /^Checksums-Sha256:/ { in_s=1; next } \
+      in_s && /^ / { print $1 "  " $3; next } \
+      in_s { in_s=0 } \
+    ' "$dsc_file" > /build/dsc.sha256; \
+    test "$(wc -l < /build/dsc.sha256)" -ge 2; \
+    (cd /build && sha256sum -c /build/dsc.sha256); \
+    # 3. Extract upstream BSD-3-Clause source and verify exact allowlisted debian/patches/series before applying at --fuzz=0
     orig_tar="$(find /build -maxdepth 1 -name '*.orig.tar.*' | head -n1)"; \
     deb_tar="$(find /build -maxdepth 1 -name '*.debian.tar.*' | head -n1)"; \
     tar -xf "$orig_tar" --strip-components=1 -C /build/src; \
     tar -xf "$deb_tar" -C /build/debian; \
+    awk '{ sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); if ($0 != "") print }' \
+      /build/debian/debian/patches/series > /build/actual-series.txt; \
+    printf '%s\n' \
+      "0001-fix-ftbfs-on-kfreebsd.patch" \
+      "debian-packaging/0003-dpkg-buildflags.patch" \
+      "debian-packaging/0007-Set-Debian-configuration-defaults.patch" \
+      "0010-Use-get_current_dir_name-over-PATHMAX-etc.patch" \
+      "0010-Add-support-for-USE_SYSTEM_JEMALLOC-flag.patch" \
+      "0011-Add-support-for-a-USE_SYSTEM_LUA-flag.patch" \
+      "0007-Add-support-for-a-USE_SYSTEM_HIREDIS-flag.patch" \
+      "debian-packaging/0008-Ensure-we-use-the-modules-for-third-party-libraries.patch" \
+      "0009-Send-the-readiness-notification-when-we-are-ready-to.patch" \
+      "0012-CVE-2023-45145.patch" \
+      "0013-CVE-2023-28856.patch" \
+      "0014-CVE-2023-25155.patch" \
+      "0015-CVE-2022-36021.patch" \
+      "0016-CVE-2022-24834.patch" \
+      "0017-Avoid-integer-overflows-in-SETRANGE-and-SORT-CVE-202.patch" \
+      "0018-Apply-security-fixes-for-CVEs-1114.patch" \
+      "0019-Fix-LUA-garbage-collector-CVE-2024-46981-1513.patch" \
+      "0020-Limiting-output-buffer-for-unauthenticated-client-CV.patch" \
+      "0021-CVE-2025-32023.patch" \
+      "0022-CVE-2025-48367.patch" \
+      "0023-CVE-2025-46817.patch" \
+      "0024-CVE-2025-46819.patch" \
+      "0025-CVE-2025-49844.patch" \
+      "0026-CVE-2026-66373.patch" \
+      "0027-CVE-2026-81934.patch" > /build/expected-series.txt; \
+    diff -u /build/expected-series.txt /build/actual-series.txt; \
     cd /build/src; \
     applied=0; \
-    in_security=0; \
-    while IFS= read -r p; do \
-      p="${p%%#*}"; \
-      p="${p//[[:space:]]/}"; \
-      [ -z "$p" ] && continue; \
-      if [ "$p" = "0009-Send-the-readiness-notification-when-we-are-ready-to.patch" ]; then \
-        in_security=1; \
-        continue; \
-      fi; \
-      if [ "$in_security" -eq 0 ]; then \
-        echo "Skipping Debian-only distro packaging patch: $p"; \
-        continue; \
-      fi; \
-      echo "Applying Freexian ELTS security patch: $p"; \
+    for p in \
+      "0012-CVE-2023-45145.patch" \
+      "0013-CVE-2023-28856.patch" \
+      "0014-CVE-2023-25155.patch" \
+      "0015-CVE-2022-36021.patch" \
+      "0016-CVE-2022-24834.patch" \
+      "0017-Avoid-integer-overflows-in-SETRANGE-and-SORT-CVE-202.patch" \
+      "0018-Apply-security-fixes-for-CVEs-1114.patch" \
+      "0019-Fix-LUA-garbage-collector-CVE-2024-46981-1513.patch" \
+      "0020-Limiting-output-buffer-for-unauthenticated-client-CV.patch" \
+      "0021-CVE-2025-32023.patch" \
+      "0022-CVE-2025-48367.patch" \
+      "0023-CVE-2025-46817.patch" \
+      "0024-CVE-2025-46819.patch" \
+      "0025-CVE-2025-49844.patch" \
+      "0026-CVE-2026-66373.patch" \
+      "0027-CVE-2026-81934.patch"; do \
+      echo "Applying allowlisted Freexian ELTS security patch: $p"; \
       patch -p1 --batch --forward --fuzz=0 < "/build/debian/debian/patches/${p}"; \
       applied=$((applied + 1)); \
-    done < /build/debian/debian/patches/series; \
-    test "${applied}" -ge 16; \
-    # 4. Compile with system EL9 OpenSSL 3.5.x TLS support and bundled jemalloc/lua/hiredis
-    make -j "$(nproc)" BUILD_TLS=yes USE_SYSTEMD=no MALLOC=jemalloc; \
-    make PREFIX=/staging/usr/local BUILD_TLS=yes USE_SYSTEMD=no MALLOC=jemalloc install; \
+    done; \
+    test "${applied}" -eq 16; \
+    # 4. Compile with system EL9 OpenSSL 3.5.x TLS support, bundled jemalloc/lua/hiredis, and ELF hardening
+    CFLAGS="-O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2" \
+    make -j "$(nproc)" \
+      BUILD_TLS=yes \
+      USE_SYSTEMD=no \
+      MALLOC=jemalloc \
+      OPTIMIZATION="-O2" \
+      REDIS_CFLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE" \
+      REDIS_LDFLAGS="-pie -Wl,-z,relro,-z,now"; \
+    CFLAGS="-O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2" \
+    make PREFIX=/staging/usr/local \
+      BUILD_TLS=yes \
+      USE_SYSTEMD=no \
+      MALLOC=jemalloc \
+      OPTIMIZATION="-O2" \
+      REDIS_CFLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE" \
+      REDIS_LDFLAGS="-pie -Wl,-z,relro,-z,now" \
+      install; \
+    readelf -hW /staging/usr/local/bin/redis-server | grep -q 'Type:[[:space:]]*DYN'; \
+    readelf -lW /staging/usr/local/bin/redis-server | grep -q 'GNU_RELRO'; \
+    readelf -dW /staging/usr/local/bin/redis-server | grep -q 'BIND_NOW'; \
     cp COPYING /staging/usr/share/doc/openels/LICENSE.REDIS-BSD3; \
     cp deps/hiredis/COPYING /staging/usr/share/doc/openels/COPYING-hiredis; \
     cp deps/jemalloc/COPYING /staging/usr/share/doc/openels/COPYING-jemalloc; \
     cp deps/lua/COPYRIGHT /staging/usr/share/doc/openels/COPYRIGHT-lua; \
+    cp /build/debian/debian/copyright /staging/usr/share/doc/openels/COPYRIGHT-debian; \
     cp /build/debian/debian/changelog /staging/usr/share/doc/openels/FREEXIAN-ELTS-CHANGELOG; \
-    strip --strip-unneeded /staging/usr/local/bin/redis-* || true; \
-    rm -rf /build/src /build/debian
+    find /staging/usr/local/bin -maxdepth 1 -type f -name 'redis-*' -exec strip --strip-unneeded {} +; \
+    rm -rf /build/src /build/debian /build/dsc.sha256 /build/actual-series.txt /build/expected-series.txt
 
 FROM docker.io/library/almalinux:9-minimal@sha256:4af44be4e5e2a369bec919a213a7c372207f5532f33fff29634ea272ec85b46e
 
@@ -88,7 +147,7 @@ LABEL org.opencontainers.image.title="OpenELS Redis 6.0 Compat" \
       org.opencontainers.image.description="Independent community container image compiled from BSD-3-Clause Redis 6.0.16 with Freexian Debian bullseye ELTS security patches (5:6.0.16-1+deb11u10) on Full-Life AlmaLinux 9.9 minimal (EL9 OpenSSL 3.5.x, zero EOL Debian 11 runtime packages). Not affiliated with or endorsed by Redis Ltd., Freexian SARL, Debian, AlmaLinux OS Foundation, or Red Hat, Inc." \
       org.opencontainers.image.url="https://pkgs.work/els" \
       org.opencontainers.image.source="https://github.com/web-casa/pkgswork-els" \
-      org.opencontainers.image.version="6.0.16-deb11u10-el9-r1" \
+      org.opencontainers.image.version="6.0.16-deb11u10-el9-r2" \
       org.opencontainers.image.licenses="BSD-3-Clause" \
       org.openels.licensing.scope="primary-package; 3-year written source offer at /usr/share/doc/openels/SOURCE-OFFER.txt; full Freexian ELTS source archives and 100% EL9 Copyleft SRPM archive published in GitHub Releases" \
       org.openels.upstream.provider="Freexian Debian 11 ELTS (bullseye) Public Source" \
@@ -108,15 +167,15 @@ RUN set -eux; \
       ca-certificates \
       gawk \
       libatomic \
-      openssl \
       openssl-libs \
       shadow-utils \
       tzdata \
       util-linux; \
-    microdnf clean all; \
-    rm -rf /var/cache/dnf /var/cache/yum; \
     groupadd --system --gid 999 redis; \
     useradd --system --uid 999 --gid 999 --home-dir /data --no-create-home --shell /sbin/nologin redis; \
+    microdnf remove -y shadow-utils; \
+    microdnf clean all; \
+    rm -rf /var/cache/dnf /var/cache/yum; \
     mkdir -p /data /usr/local/etc/redis /usr/share/doc/openels /usr/local/lib/openels; \
     chmod 0755 /usr/share/doc/openels /usr/local/lib/openels /usr/local/etc/redis; \
     chown -R redis:redis /data
@@ -135,9 +194,11 @@ RUN set -eux; \
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc 2\.34$'; \
     rpm -q --qf '%{VERSION}\n' openssl-libs | grep -Eq '^3\.5\.'; \
     for bin in /usr/local/bin/redis-server /usr/local/bin/redis-cli /usr/local/bin/redis-sentinel /usr/local/bin/redis-benchmark; do \
-      ! ldd "$bin" 2>&1 | grep -q 'not found'; \
+      ldd_out="$(ldd "$bin")"; \
+      ! printf '%s\n' "$ldd_out" | grep -q 'not found'; \
     done; \
-    ldd /usr/local/bin/redis-server | grep -q 'libssl.so.3'; \
+    ldd_srv="$(ldd /usr/local/bin/redis-server)"; \
+    printf '%s\n' "$ldd_srv" | grep -q 'libssl.so.3'; \
     setpriv --reuid=999 --regid=999 --init-groups -- redis-server --version | grep -Fq 'v=6.0.16'
 
 VOLUME ["/data"]

@@ -83,7 +83,9 @@ RUN set -eux; \
 RUN set -eux; \
     printf 'LoadModule mpm_prefork_module modules/mod_mpm_prefork.so\n' > /etc/httpd/conf.modules.d/00-mpm.conf; \
     mkdir -p /run/httpd /var/log/httpd; \
-    chown -R www-data:www-data /run/httpd /var/log/httpd; \
+    chown root:root /run/httpd /var/log/httpd; \
+    chmod 0711 /run/httpd; \
+    chmod 0700 /var/log/httpd; \
     sed -ri 's/^User .*/User www-data/' /etc/httpd/conf/httpd.conf; \
     sed -ri 's/^Group .*/Group www-data/' /etc/httpd/conf/httpd.conf; \
     sed -ri 's|^#?ServerName .*|ServerName localhost|' /etc/httpd/conf/httpd.conf; \
@@ -101,6 +103,7 @@ COPY --chmod=0755 {{ recipe.series }}/scripts/docker-php-ext-enable /usr/local/b
 COPY --chmod=0755 {{ recipe.series }}/scripts/apache2-foreground /usr/local/bin/
 {% endif %}
 COPY --chmod=0644 common/scripts/LICENSE.MIT /usr/share/doc/openels/DOCKER-SCRIPTS-LICENSE.MIT
+COPY --chmod=0644 common/LICENSE-APACHE-2.0 /usr/share/doc/openels/LICENSE-APACHE-2.0
 COPY --chmod=0644 common/SOURCE-OFFER.txt /usr/share/doc/openels/SOURCE-OFFER.txt
 {% if recipe.upstream.extra_patches %}
 COPY --chmod=0644 common/patches/{{ recipe.series }}/ /tmp/openels-patches/{{ recipe.series }}/

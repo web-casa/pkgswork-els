@@ -14,7 +14,7 @@
         "upstream_path": "main/streams/php_stream_transport.h",
         "author": "Pkgs.Work ELS / OpenELS (backport of PHP 7.2 TLS_ANY behavior for mysqlnd)",
         "license": "PHP-3.01",
-        "sha256": "73c66c80d124e15385a8b8538acc99d7ea286ff25787d6936954f3b499b5cb29"
+        "sha256": "644bb0dfc9d5d6e31a0524639b4a039d69b5af157b31c963bcffd12fd1bd5930"
       }
     ]
   },

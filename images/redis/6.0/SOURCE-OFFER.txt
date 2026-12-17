@@ -13,6 +13,9 @@ Lesser General Public License (LGPL), or other Copyleft licenses.
    rendered Dockerfile, entrypoint script, and SHA256SUMS are archived directly
    on the corresponding GitHub Release at:
      https://github.com/web-casa/pkgswork-els/releases
+   Upstream license notices (BSD-3-Clause Redis, hiredis, jemalloc, Lua, and
+   full machine-readable Debian copyright summary COPYRIGHT-debian) are included
+   under /usr/share/doc/openels/.
 
 2. Full-Image Copyleft SRPM Archive (100% Deduplicated Coverage):
    OpenELS immutably archives 100% of Copyleft (GPL/LGPL/AGPL/MPL) source RPMs
@@ -41,3 +44,10 @@ Non-Affiliation & Maintenance Boundary Notice:
    through 2031-06; AlmaLinux 9 Full-Life provides OS & OpenSSL 3.5.x security
    updates through 2032-05 (supports hybrid PQC X25519MLKEM768 when TLS is
    enabled; does not constitute NSA CNSA 2.0 compliance).
+   Known upstream-open CVEs marked vulnerable (no DSA, ignored/postponed) in
+   Debian bullseye by Freexian tracker (CVE-2021-31294, CVE-2022-24735,
+   CVE-2022-24736, CVE-2024-31449, CVE-2025-46818, CVE-2026-23631,
+   CVE-2026-82631, CVE-2026-82677) are disclosed transparently in OpenVEX and
+   API metadata; mitigate by disabling Lua EVAL/EVALSHA via Redis ACLs for
+   untrusted clients, enabling --tls-auth-clients yes when TLS is active, and
+   isolating Redis to private networks.

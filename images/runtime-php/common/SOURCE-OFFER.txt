@@ -2,7 +2,8 @@ WRITTEN OFFER FOR CORRESPONDING SOURCE CODE (GPLv2 Section 3(b) / LGPL)
 
 This container image is distributed by Pkgs.Work ELS / OpenELS (https://github.com/web-casa/pkgswork-els)
 and contains free software licensed under the GNU General Public License (GPL),
-GNU Lesser General Public License (LGPL), PHP License 3.01, and MIT/BSD licenses.
+GNU Lesser General Public License (LGPL), PHP License 3.01, Apache License 2.0
+(including Apache HTTP Server in apache variants), and MIT/BSD licenses.
 
 PHP License 3.01 Clause 6 Acknowledgment:
 This product includes PHP software, freely available from

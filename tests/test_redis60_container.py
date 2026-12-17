@@ -82,6 +82,7 @@ def test_g1_image_cleanliness_uid999_el9_openssl35_freexian_bsd3_and_labels(redi
     test -f /usr/share/doc/openels/COPYING-hiredis
     test -f /usr/share/doc/openels/COPYING-jemalloc
     test -f /usr/share/doc/openels/COPYRIGHT-lua
+    test -f /usr/share/doc/openels/COPYRIGHT-debian
     test -f /usr/share/doc/openels/FREEXIAN-ELTS-CHANGELOG
     test -f /usr/share/doc/openels/DOCKER-REDIS-LICENSE
     test -f /usr/share/doc/openels/LICENSE-APACHE-2.0
@@ -93,9 +94,11 @@ def test_g1_image_cleanliness_uid999_el9_openssl35_freexian_bsd3_and_labels(redi
     test "$OPENELS_PACKAGE_VERSION" = "{recipe.upstream.package_version}"
     getconf GNU_LIBC_VERSION | grep -Eq '^glibc {recipe.base_image.glibc_version.replace(".", "\\.")}$'
     rpm -q --qf '%{{VERSION}}\\n' openssl-libs | grep -Eq '^{recipe.base_image.openssl_series.replace(".", "\\.")}\\.'
-    ldd /usr/local/bin/redis-server | grep -q 'libssl.so.3'
-    ! ldd /usr/local/bin/redis-server 2>&1 | grep -q 'not found'
-    ! ldd /usr/local/bin/redis-cli 2>&1 | grep -q 'not found'
+    ldd_srv="$(ldd /usr/local/bin/redis-server)"
+    printf '%s\\n' "$ldd_srv" | grep -q 'libssl.so.3'
+    ! printf '%s\\n' "$ldd_srv" | grep -q 'not found'
+    ldd_cli="$(ldd /usr/local/bin/redis-cli)"
+    ! printf '%s\\n' "$ldd_cli" | grep -q 'not found'
     redis-server --version
     """
     res = run_cmd(["docker", "run", "--rm", "--entrypoint", "/bin/sh", redis60_image, "-c", check_script])
@@ -128,6 +131,8 @@ def test_g2_crud_lua_cjson_cmsgpack_aof_rdb_and_sigkill_crash_recovery(
             "-v",
             f"{vol}:/data",
             redis60_image,
+            "--save",
+            "",
             "--appendonly",
             "yes",
             "--appendfsync",
@@ -160,7 +165,8 @@ def test_g2_crud_lua_cjson_cmsgpack_aof_rdb_and_sigkill_crash_recovery(
         ]
     ).stdout.strip()
     assert lua_out == "elts60-el9:lua"
-    run_cmd(["docker", "exec", c1, "redis-cli", "SAVE"])
+    # Verify recovery comes strictly from AOF (no dump.rdb generated before SIGKILL)
+    run_cmd(["docker", "exec", c1, "sh", "-c", "test -s /data/appendonly.aof && test ! -f /data/dump.rdb"])
 
     run_cmd(["docker", "kill", "-s", "SIGKILL", c1])
     run_cmd(["docker", "rm", "-f", c1])
@@ -176,6 +182,8 @@ def test_g2_crud_lua_cjson_cmsgpack_aof_rdb_and_sigkill_crash_recovery(
             "-v",
             f"{vol}:/data",
             redis60_image,
+            "--save",
+            "",
             "--appendonly",
             "yes",
         ]
@@ -183,6 +191,50 @@ def test_g2_crud_lua_cjson_cmsgpack_aof_rdb_and_sigkill_crash_recovery(
     _wait_redis_ready(c2)
     assert run_cmd(["docker", "exec", c2, "redis-cli", "GET", "openels:key"]).stdout.strip() == "elts60-el9"
     assert run_cmd(["docker", "exec", c2, "redis-cli", "HGET", "openels:h", "ver"]).stdout.strip() == "6.0.16"
+
+
+def test_g3_redis_sentinel_privilege_drop_uid999(
+    redis60_image: str, docker_cleanup: DockerCleanup, tmp_path: Path
+) -> None:
+    sconf = tmp_path / "sentinel.conf"
+    sconf.write_text("port 26379\ndir /data\n", encoding="utf-8")
+    sconf.chmod(0o666)
+    c_name = docker_cleanup.track_container(docker_cleanup.unique("r60-sentinel"))
+    run_cmd(
+        [
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            c_name,
+            "-v",
+            f"{sconf}:/tmp/sentinel.conf:rw",
+            redis60_image,
+            "redis-sentinel",
+            "/tmp/sentinel.conf",
+        ]
+    )
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        res = run_cmd(
+            ["docker", "exec", c_name, "redis-cli", "-p", "26379", "PING"],
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip() == "PONG":
+            break
+        time.sleep(0.5)
+    else:
+        logs = subprocess.run(["docker", "logs", c_name], capture_output=True, text=True)
+        raise AssertionError(f"Timed out waiting for redis-sentinel in {c_name}\n{logs.stdout}\n{logs.stderr}")
+
+    uid_out = run_cmd(
+        ["docker", "exec", c_name, "sh", "-c", "awk '/^Uid:/{print $2}' /proc/1/status"]
+    ).stdout.strip()
+    gid_out = run_cmd(
+        ["docker", "exec", c_name, "sh", "-c", "awk '/^Gid:/{print $2}' /proc/1/status"]
+    ).stdout.strip()
+    assert uid_out == "999", f"Expected redis-sentinel PID 1 UID 999, got: {uid_out!r}"
+    assert gid_out == "999", f"Expected redis-sentinel PID 1 GID 999, got: {gid_out!r}"
 
 
 def test_g3_foreign_owned_data_volume_refusal_and_explicit_override(

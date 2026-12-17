@@ -3174,13 +3174,16 @@ def test_redis_60_freexian_elts_recipe_sbom_vex_copyleft_and_watch(repo_root: Pa
     assert not is_almalinux_recipe(r60)
     assert r60.full_image_repo() == "ghcr.io/web-casa/redis-compat"
     assert r60.base_srpm_release_tag() == "srpms-almalinux9-4af44be4e5e2"
-    assert r60.tags.immutable == "6.0.16-deb11u10-el9-r1"
+    assert r60.tags.immutable == "6.0.16-deb11u10-el9-r2"
     assert r60.upstream.package_version == "5:6.0.16-1+deb11u10"
     assert len(r60.upstream.source_files) == 3
     assert len(r60.upstream.explicit_cve_ids) == 16
+    assert len(r60.upstream.expected_skipped_debian_patches) == 8
+    assert len(r60.upstream.expected_security_patches) == 16
+    assert len(r60.upstream.known_open_cves) >= 6
     validate_repo_references(repo_root, r60)
 
-    # Formatter + Freexian Sources.gz stanza parser
+    # Formatter + Freexian Sources.gz stanza parser (+ path traversal guard)
     assert format_freexian_elts_immutable_tag("5:6.0.16-1+deb11u10", 9, 1) == "6.0.16-deb11u10-el9-r1"
     assert format_freexian_elts_immutable_tag("5:6.0.16-1+deb11u11", 9, 2) == "6.0.16-deb11u11-el9-r2"
     sample_sources = """Package: other
@@ -3203,21 +3206,39 @@ Checksums-Sha256:
     assert len(parsed_files) == 3
     assert parsed_files[0].url.startswith("https://deb.freexian.com/extended-lts/pool/main/r/redis/")
 
-    # Custom SPDX + OpenVEX
+    traversal_sources = sample_sources.replace("Directory: pool/main/r/redis", "Directory: pool/main/r/../../etc")
+    with pytest.raises(ValueError, match="Unsafe Directory path"):
+        parse_freexian_sources_stanza(
+            traversal_sources, "redis", "https://deb.freexian.com/extended-lts", series_prefix="6.0"
+        )
+
+    # Custom SPDX + OpenVEX: PURL parity + honest verification tier + affected open CVE disclosure
     digest = "sha256:" + "d" * 64
     ref = f"{r60.full_image_repo()}:{r60.tags.immutable}"
     syft_stub = {"SPDXID": "SPDXRef-DOCUMENT", "documentDescribes": ["SPDXRef-Root"], "packages": [], "relationships": []}
     merged = merge_custom_spdx(syft_stub, r60, ref, digest)
-    assert any(p["SPDXID"] == "SPDXRef-OpenELS-redis-compat-6-0" for p in merged["packages"])
+    custom_pkg = next(p for p in merged["packages"] if p["SPDXID"] == "SPDXRef-OpenELS-redis-compat-6-0")
+    spdx_purl = custom_pkg["externalRefs"][0]["referenceLocator"]
+    assert "distro=almalinux-9" in spdx_purl
     vex = generate_openvex(
         recipe=r60,
         image_ref=ref,
         image_digest=digest,
         vuln_ids=["CVE-2026-81934", "CVE-2026-66373"],
         verified_fixed_ids={"CVE-2026-81934", "CVE-2026-66373"},
+        affected_ids=set(r60.upstream.known_open_cves),
     )
-    assert len(vex["statements"]) == 2
-    assert all(s["status"] == "fixed" for s in vex["statements"])
+    fixed_stmts = [s for s in vex["statements"] if s["status"] == "fixed"]
+    affected_stmts = [s for s in vex["statements"] if s["status"] == "affected"]
+    assert len(fixed_stmts) == 2
+    assert len(affected_stmts) == len(r60.upstream.known_open_cves)
+    assert all(
+        s["products"][0]["subcomponents"][0]["@id"] == spdx_purl for s in vex["statements"]
+    ), "OpenVEX subcomponent PURL must exactly match SPDX package PURL"
+    assert all(
+        "verified_gpg_signed_upstream_source_patch_archive" in s["status_notes"] for s in fixed_stmts
+    )
+    assert all(s.get("action_statement") for s in affected_stmts)
 
     # RPM Copyleft manifest includes 3 Freexian ELTS primary archives + 100% EL9 SRPMs
     rpm_rows = parse_rpm_inspection_tsv(
@@ -3260,7 +3281,7 @@ Checksums-Sha256:
     assert manifest["copyleft_srpms_archived_count"] == 1
     assert manifest["copyleft_srpms_missing_archive_count"] == 0
 
-    # apply_watch_report updates Freexian ELTS Redis recipe cleanly
+    # apply_watch_report fails closed for Freexian ELTS updates (must audit series/changelog/CVEs manually)
     work = tmp_path / "repo_r60"
     dst = work / "recipes" / "redis" / "6.0.yaml"
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -3298,11 +3319,17 @@ Checksums-Sha256:
             )
         ],
     )
-    assert len(apply_watch_report(work, wrep)) == 1
-    r60_u = load_recipe(dst)
-    assert isinstance(r60_u, RedisRecipe)
-    assert r60_u.upstream.package_version == "5:6.0.16-1+deb11u11"
-    assert r60_u.tags.immutable == "6.0.16-deb11u11-el9-r1"
+    with pytest.raises(RuntimeError, match="Refusing automatic apply-watch for Freexian ELTS"):
+        apply_watch_report(work, wrep)
+
+    # URL path traversal is rejected in Freexian ELTS source_files.url
+    raw_r60 = yaml.safe_load(r60_path.read_text(encoding="utf-8"))
+    bad_url = copy.deepcopy(raw_r60)
+    bad_url["upstream"]["source_files"][0]["url"] = (
+        "https://deb.freexian.com/extended-lts/pool/main/r/../../redis/redis_6.0.16-1+deb11u10.dsc"
+    )
+    with pytest.raises(ValidationError, match="path traversal"):
+        RECIPE_ADAPTER.validate_python(bad_url)
 
     # apply_base_report cleanly bumps revision on EL9 base digest rotation
     base_rep = BaseWatchReport(
@@ -3312,7 +3339,7 @@ Checksums-Sha256:
                 recipe_path="recipes/redis/6.0.yaml",
                 repository="docker.io/library/almalinux",
                 tag="9-minimal",
-                current_digest=r60_u.base_image.digest,
+                current_digest=r60.base_image.digest,
                 latest_digest="sha256:" + "7" * 64,
                 current_snapshot=None,
                 proposed_snapshot=None,
@@ -3323,7 +3350,7 @@ Checksums-Sha256:
     assert len(apply_base_report(work, base_rep)) == 1
     r60_b = load_recipe(dst)
     assert isinstance(r60_b, RedisRecipe)
-    assert r60_b.tags.immutable == "6.0.16-deb11u11-el9-r2"
+    assert r60_b.tags.immutable == "6.0.16-deb11u10-el9-r3"
 
 
 def test_runtime_php_56_el8_recipe_clause4_sbom_copyleft_and_watch(repo_root: Path, tmp_path: Path) -> None:
@@ -3335,16 +3362,17 @@ def test_runtime_php_56_el8_recipe_clause4_sbom_copyleft_and_watch(repo_root: Pa
     assert p56.full_image_repo() == "ghcr.io/web-casa/els-for-php"
     assert p56.base_srpm_release_tag() == "srpms-almalinux8-771e3223b490"
     assert p56.variants == ["cli", "fpm", "apache"]
-    assert p56.immutable_tag("cli") == "5.6.40-sec20261204-cli-r1"
+    assert p56.immutable_tag("cli") == "5.6.40-sec20261204-cli-r2"
     assert p56.floating_tag("apache") == "5.6-apache"
     validate_repo_references(repo_root, p56)
 
-    # Gate G5 PHP License 3.01 Clause 4 still enforced on EL8 PHP 5.6
+    # Gate G5 PHP License 3.01 Clause 4 still enforced on EL8 PHP 5.6 (including prefix php-for-php)
     raw = yaml.safe_load(p56_path.read_text(encoding="utf-8"))
-    bad = copy.deepcopy(raw)
-    bad["image_repo"] = "php-56-els"
-    with pytest.raises(ValidationError, match="PHP License 3.01 Clause 4"):
-        RECIPE_ADAPTER.validate_python(bad)
+    for bad_repo in ("php-56-els", "php-for-php", "my-php-for-php"):
+        bad = copy.deepcopy(raw)
+        bad["image_repo"] = bad_repo
+        with pytest.raises(ValidationError, match="PHP License 3.01 Clause 4"):
+            RECIPE_ADAPTER.validate_python(bad)
 
     # RPM Copyleft manifest for EL8 PHP 5.6
     digest = "sha256:" + "5" * 64

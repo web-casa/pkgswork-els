@@ -558,6 +558,68 @@ def verify_debian_sources(
             raise
 
 
+def _verify_freexian_debian_patch_series_and_cves(
+    debian_tar_path: Path,
+    recipe: RedisRecipe,
+) -> None:
+    """Verify exact patch allowlist and CVE changelog entries inside the GPG-verified .debian.tar.* archive."""
+    assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+    up = recipe.upstream
+    expected_full_series = (
+        list(up.expected_skipped_debian_patches)
+        + [up.security_patch_boundary]
+        + list(up.expected_security_patches)
+    )
+    with tarfile.open(debian_tar_path, mode="r:*") as tf:
+        members = {m.name.lstrip("./"): m for m in tf.getmembers()}
+        if "debian/patches/series" not in members:
+            raise RuntimeError(f"{debian_tar_path.name} is missing debian/patches/series")
+        series_f = tf.extractfile(members["debian/patches/series"])
+        if series_f is None:
+            raise RuntimeError(f"Unable to read debian/patches/series from {debian_tar_path.name}")
+        raw_series = series_f.read().decode("utf-8", errors="replace")
+        actual_series: list[str] = []
+        for raw_line in raw_series.splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            if any(ch.isspace() for ch in line):
+                raise RuntimeError(
+                    f"Unsupported whitespace/options in debian/patches/series entry: {line!r}"
+                )
+            actual_series.append(line)
+        if actual_series != expected_full_series:
+            raise RuntimeError(
+                "Freexian ELTS debian/patches/series mismatch against pinned recipe allowlist: "
+                f"expected {len(expected_full_series)} entries ({expected_full_series!r}), "
+                f"got {len(actual_series)} entries ({actual_series!r})"
+            )
+        for sec_patch in up.expected_security_patches:
+            member_key = f"debian/patches/{sec_patch}"
+            if member_key not in members or not members[member_key].isfile():
+                raise RuntimeError(
+                    f"Pinned security patch {member_key!r} missing from {debian_tar_path.name}"
+                )
+
+        if "debian/changelog" not in members:
+            raise RuntimeError(f"{debian_tar_path.name} is missing debian/changelog")
+        cl_f = tf.extractfile(members["debian/changelog"])
+        if cl_f is None:
+            raise RuntimeError(f"Unable to read debian/changelog from {debian_tar_path.name}")
+        changelog_text = cl_f.read().decode("utf-8", errors="replace")
+        base_ver_prefix = up.package_version.split("-", 1)[0]
+        base_marker = f"{up.source_name} ({base_ver_prefix}-1)"
+        cut_idx = changelog_text.find(base_marker)
+        post_base_changelog = changelog_text[:cut_idx] if cut_idx > 0 else changelog_text
+        documented_cves = set(re.findall(r"CVE-\d{4}-\d{4,7}", post_base_changelog))
+        missing_cves = [cid for cid in up.explicit_cve_ids if cid not in documented_cves]
+        if missing_cves:
+            raise RuntimeError(
+                f"Freexian ELTS explicit_cve_ids not found in GPG-verified post-base debian/changelog "
+                f"of {debian_tar_path.name}: {missing_cves}"
+            )
+
+
 def verify_freexian_elts_sources(
     recipe: RedisRecipe,
     out_dir: Path | None = None,
@@ -644,6 +706,14 @@ def verify_freexian_elts_sources(
                 signed_archive_checksums=signed_archive_checksums,
                 distro_label="Freexian-ELTS",
             )
+            debian_tars = [
+                tmp_path for fname, (tmp_path, _) in staged_files.items() if ".debian.tar." in fname
+            ]
+            if len(debian_tars) != 1:
+                raise RuntimeError(
+                    f"Expected exactly 1 Freexian ELTS .debian.tar.* archive, found {len(debian_tars)}"
+                )
+            _verify_freexian_debian_patch_series_and_cves(debian_tars[0], recipe)
 
             for _, (tmp_path, dest) in staged_files.items():
                 os.replace(tmp_path, dest)

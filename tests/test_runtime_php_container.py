@@ -118,8 +118,18 @@ def test_g1_cleanliness_licenses_and_metadata(series: str, variant: str, php_ima
     if recipe.is_almalinux():
         glibc_re = recipe.base_image.glibc_version.replace(".", r"\.")
         ossl_re = recipe.base_image.openssl_series.replace(".", r"\.")
+        apache_perm_check = (
+            '    test "$(stat -c \'%U:%G %a\' /run/httpd)" = "root:root 711"\n'
+            '    test "$(stat -c \'%U:%G %a\' /var/log/httpd)" = "root:root 700"\n'
+            if variant == "apache"
+            else ""
+        )
         el_check = (
-            f"getconf GNU_LIBC_VERSION | grep -Eq '^glibc {glibc_re}$'\n"
+            '    test "$(id -u www-data)" = "82"\n'
+            '    test "$(id -g www-data)" = "82"\n'
+            "    test -f /usr/share/doc/openels/LICENSE-APACHE-2.0\n"
+            f"{apache_perm_check}"
+            f"    getconf GNU_LIBC_VERSION | grep -Eq '^glibc {glibc_re}$'\n"
             f"    rpm -q --qf '%{{VERSION}}\\n' openssl-libs | grep -Eq '^{ossl_re}\\.'\n"
         )
     script = f"""
@@ -188,6 +198,7 @@ RUN set -eux; \\
     docker-php-ext-install -j"$(nproc)" mysql mysqli pdo_mysql gd zip soap opcache; \\
     curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 --retry 4 -fsSL \\
       https://pecl.php.net/get/redis-4.3.0.tgz -o /tmp/redis-4.3.0.tgz; \\
+    echo "c0f04cec349960a842b60920fb8a433656e2e494eaed6e663397d67102a51ba2  /tmp/redis-4.3.0.tgz" | sha256sum -c -; \\
     pecl install --offline /tmp/redis-4.3.0.tgz < /dev/null; \\
     rm -f /tmp/redis-4.3.0.tgz; \\
     docker-php-ext-enable redis; \\

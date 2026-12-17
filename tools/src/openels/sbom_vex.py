@@ -60,6 +60,21 @@ def _build_purl(base_type_and_name: str, version: str, qualifiers: dict[str, str
     return purl
 
 
+def _freexian_elts_component_purl(recipe: RedisRecipe) -> str:
+    """Return the canonical SPDX & OpenVEX component PURL for Freexian ELTS source-compiled Redis."""
+    assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
+    assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
+    return _build_purl(
+        f"pkg:generic/{recipe.image_repo}",
+        recipe.upstream.upstream_base_version,
+        {
+            "series": recipe.series,
+            "elts_version": recipe.upstream.package_version,
+            "distro": f"almalinux-{recipe.base_image.el_major}",
+        },
+    )
+
+
 def merge_custom_spdx(
     syft_spdx: dict[str, Any],
     recipe: Recipe,
@@ -296,15 +311,7 @@ def merge_custom_spdx(
         assert isinstance(recipe.base_image, AlmalinuxBaseImageSpec)
         assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
         spdx_id = f"SPDXRef-OpenELS-{recipe.image_repo}-{recipe.series.replace('.', '-')}"
-        purl = _build_purl(
-            f"pkg:generic/{recipe.image_repo}",
-            recipe.upstream.upstream_base_version,
-            {
-                "series": recipe.series,
-                "elts_version": recipe.upstream.package_version,
-                "distro": f"almalinux-{recipe.base_image.el_major}",
-            },
-        )
+        purl = _freexian_elts_component_purl(recipe)
         custom_pkg = {
             "SPDXID": spdx_id,
             "name": f"openels-redis-compat-{recipe.series}",
@@ -412,6 +419,7 @@ def generate_openvex(
     vuln_ids: list[str],
     verified_fixed_ids: set[str] | None = None,
     not_affected_ids: set[str] | None = None,
+    affected_ids: set[str] | None = None,
     advisory_details: dict[str, str] | None = None,
     variant: str | None = None,
     doc_version: int = 1,
@@ -420,8 +428,10 @@ def generate_openvex(
 
     Strictly avoids false-negative suppression:
       - Only emits status="fixed" for IDs explicitly verified via structured upstream advisories
-        (e.g. Ubuntu CVE API status=released & image_version >= fixed_version, or published php-src GHSA).
+        (e.g. Ubuntu CVE API status=released & image_version >= fixed_version, published php-src GHSA,
+        or GPG-signed Debian/Freexian ELTS source patch archives verified against debian/changelog & series).
       - Emits status="not_affected" (with justification) when upstream confirms not-affected.
+      - Emits status="affected" (with action_statement) for known upstream-open/ignored/postponed CVEs.
       - Emits status="under_investigation" for changelog/NEWS-only mentions that have not been
         independently cross-verified via structured advisory APIs.
     """
@@ -431,6 +441,7 @@ def generate_openvex(
 
     verified_fixed = verified_fixed_ids or set()
     not_affected = (not_affected_ids or set()) - verified_fixed
+    affected = (affected_ids or set()) - verified_fixed - not_affected
     details = advisory_details or {}
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     short_digest = image_digest.removeprefix("sha256:")[:12]
@@ -506,14 +517,7 @@ def generate_openvex(
             doc_tag = recipe.tags.immutable
     elif isinstance(recipe, RedisRecipe) and recipe.is_freexian_elts_source():
         assert isinstance(recipe.upstream, FreexianEltsSourceUpstreamSpec)
-        subcomponent = _build_purl(
-            f"pkg:generic/{recipe.image_repo}",
-            recipe.upstream.upstream_base_version,
-            {
-                "series": recipe.series,
-                "elts_version": recipe.upstream.package_version,
-            },
-        )
+        subcomponent = _freexian_elts_component_purl(recipe)
         upstream_ref = recipe.upstream.advisory_feed_url
         doc_tag = recipe.tags.immutable
     elif isinstance(recipe, RedisRecipe):
@@ -533,8 +537,15 @@ def generate_openvex(
         upstream_ref = recipe.upstream.changelog_url
         doc_tag = recipe.tags.immutable
 
+    is_freexian_elts = isinstance(recipe, RedisRecipe) and recipe.is_freexian_elts_source()
+    fixed_tier = (
+        "verified_gpg_signed_upstream_source_patch_archive"
+        if is_freexian_elts
+        else "verified_upstream_advisory_cross_checked"
+    )
+    all_vuln_ids = sorted(set(vuln_ids) | affected)
     statements: list[dict[str, Any]] = []
-    for vid in sorted(set(vuln_ids)):
+    for vid in all_vuln_ids:
         extra = f" Evidence: {details[vid]}." if vid in details else ""
         if vid in verified_fixed:
             stmt: dict[str, Any] = {
@@ -548,7 +559,7 @@ def generate_openvex(
                 ],
                 "status": "fixed",
                 "status_notes": (
-                    f"Verification tier: verified_upstream_advisory_cross_checked. "
+                    f"Verification tier: {fixed_tier}. "
                     f"Fix confirmed in {recipe.upstream.provider} ({upstream_ref}).{extra}"
                 ),
             }
@@ -572,6 +583,27 @@ def generate_openvex(
                 "status_notes": (
                     f"Verification tier: verified_upstream_advisory_cross_checked. "
                     f"Upstream advisory marks this series not-affected ({upstream_ref}).{extra}"
+                ),
+            }
+        elif vid in affected:
+            stmt = {
+                "vulnerability": {"name": vid},
+                "timestamp": now_iso,
+                "products": [
+                    {
+                        "@id": product_id,
+                        "subcomponents": [{"@id": subcomponent}],
+                    }
+                ],
+                "status": "affected",
+                "action_statement": (
+                    f"Upstream {recipe.upstream.provider} marks {vid} as open (ignored/postponed, no DSA) "
+                    f"in {getattr(recipe.upstream, 'suite', 'this release')}; mitigate by restricting Lua "
+                    "EVAL/EVALSHA via Redis ACLs, enforcing --tls-auth-clients yes when TLS is enabled, "
+                    "isolating Redis to private networks, or migrating to a newer supported Redis/Valkey series."
+                ),
+                "status_notes": (
+                    f"Disclosed transparently from upstream security tracker ({getattr(recipe.upstream, 'security_tracker_url', upstream_ref)}).{extra}"
                 ),
             }
         else:

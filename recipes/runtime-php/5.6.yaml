@@ -5,7 +5,7 @@ org: web-casa
 # PHP License 3.01 Clause 4 compliant repository name following the explicit
 # "Foo for PHP" allowlist ("saying 'Foo for PHP' instead of calling it 'PHP Foo' or 'phpfoo'").
 image_repo: els-for-php
-revision: 1
+revision: 2
 architectures:
   - linux/amd64
   - linux/arm64
@@ -41,7 +41,7 @@ upstream:
   openssl3_native: false
   extra_patches:
     - file: "5.6/0001-mysqlnd-use-tls-any-client.patch"
-      sha256: "73c66c80d124e15385a8b8538acc99d7ea286ff25787d6936954f3b499b5cb29"
+      sha256: "644bb0dfc9d5d6e31a0524639b4a039d69b5af157b31c963bcffd12fd1bd5930"
       source_url: "https://github.com/web-casa/pkgswork-els/blob/main/images/runtime-php/common/patches/5.6/0001-mysqlnd-use-tls-any-client.patch"
 licensing:
   primary_license: PHP-3.01
@@ -51,5 +51,5 @@ licensing:
   php_group_written_permission_ref: null
   written_offer_years: 3
 tags:
-  immutable_template: "5.6.40-sec20261204-{variant}-r1"
+  immutable_template: "5.6.40-sec20261204-{variant}-r2"
   floating_template: "5.6-{variant}"

@@ -1,6 +1,28 @@
 #!/bin/sh
-# Based on docker-library/php docker-php-ext-enable (MIT License), adapted for PHP 5.6
-# which requires the explicit `.so` suffix in extension= / zend_extension= directives.
+# SPDX-License-Identifier: MIT
+# Derived from https://github.com/docker-library/php (commit 6c58a766fb7ecb61a99803a05f2a41998cef2c29)
+# Adapted for PHP 5.6 which requires explicit `.so` suffixes in extension=/zend_extension= directives.
+#
+# Copyright (c) 2014 Docker, Inc.
+# Copyright (c) 2026 OpenELS Contributors
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+# THE SOFTWARE.
 set -e
 
 extDir="$(php -d 'display_errors=stderr' -r 'echo ini_get("extension_dir");')"

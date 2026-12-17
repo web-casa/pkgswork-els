@@ -146,7 +146,7 @@
       "series": "6.0",
       "repository": "ghcr.io/web-casa/redis-compat",
       "immutable_tags": [
-        "6.0.16-deb11u10-el9-r1"
+        "6.0.16-deb11u10-el9-r2"
       ],
       "floating_tags": [
         "6.0",
@@ -214,9 +214,9 @@
       "series": "5.6",
       "repository": "ghcr.io/web-casa/els-for-php",
       "immutable_tags": [
-        "5.6.40-sec20261204-cli-r1",
-        "5.6.40-sec20261204-fpm-r1",
-        "5.6.40-sec20261204-apache-r1"
+        "5.6.40-sec20261204-cli-r2",
+        "5.6.40-sec20261204-fpm-r2",
+        "5.6.40-sec20261204-apache-r2"
       ],
       "floating_tags": [
         "5.6-cli",

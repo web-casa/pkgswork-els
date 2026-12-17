@@ -113,7 +113,9 @@ OCI_PLATFORM_TO_RPM_ARCH: dict[str, str] = {
 
 
 def validate_strict_https_url(v: str, allowed_hosts: frozenset[str], field_name: str) -> str:
-    """Validate an HTTPS URL with strict host allowlist, no userinfo, and standard port 443 only."""
+    """Validate an HTTPS URL with strict host allowlist, no userinfo, no path traversal, and standard port 443 only."""
+    from urllib.parse import unquote
+
     parsed = urlparse(v)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError(f"{field_name} must use https://, got: {v!r}")
@@ -129,6 +131,9 @@ def validate_strict_https_url(v: str, allowed_hosts: frozenset[str], field_name:
         raise ValueError(
             f"{field_name} host {parsed.hostname!r} not in allowed hosts {sorted(allowed_hosts)}"
         )
+    decoded_path = unquote(parsed.path)
+    if "\\" in decoded_path or any(seg == ".." for seg in decoded_path.split("/")):
+        raise ValueError(f"{field_name} must not contain path traversal segments: {v!r}")
     return v
 
 
@@ -1312,13 +1317,16 @@ class RuntimePhpRecipe(StrictModel):
                     f"in licensing.php_group_written_permission_ref, org cannot contain 'php'; got {self.org!r}"
                 )
             repo_lower = self.image_repo.lower()
-            is_foo_for_php = bool(re.match(r"^[a-z0-9][a-z0-9._-]*-for-php$", repo_lower))
+            is_foo_for_php = (
+                bool(re.match(r"^[a-z0-9][a-z0-9._-]*-for-php$", repo_lower))
+                and "php" not in repo_lower[: -len("-for-php")]
+            )
             if "php" in repo_lower and not is_foo_for_php:
                 raise ValueError(
                     "PHP License 3.01 Clause 4 violation (G5): without structured archived written permission "
                     "in licensing.php_group_written_permission_ref, image_repo must either omit 'php' "
-                    "or follow the explicit '*-for-php' pattern (e.g. 'els-for-php'), "
-                    f"never 'php', 'php-*', or 'phpfoo'; got {self.image_repo!r}"
+                    "or follow the explicit '<non-php-prefix>-for-php' pattern (e.g. 'els-for-php'), "
+                    f"never 'php', 'php-*', 'php-for-php', or 'phpfoo'; got {self.image_repo!r}"
                 )
             for tmpl in (self.tags.immutable_template, self.tags.floating_template):
                 if "php" in tmpl.lower():
@@ -1630,9 +1638,12 @@ class FreexianEltsSourceUpstreamSpec(StrictModel):
     advisory_feed_url: str
     security_tracker_url: str
     security_patch_boundary: str = Field(..., min_length=3)
+    expected_skipped_debian_patches: list[str] = Field(..., min_length=1)
+    expected_security_patches: list[str] = Field(..., min_length=1)
     source_files: list[FreexianEltsSourceFileRef] = Field(..., min_length=3)
     recent_elas: list[str] = Field(default_factory=list)
     explicit_cve_ids: list[str] = Field(default_factory=list)
+    known_open_cves: list[str] = Field(default_factory=list)
     post_eol_cve_count: int = Field(..., ge=0)
 
     @field_validator("provider", "maintenance_note")
@@ -1711,6 +1722,22 @@ class FreexianEltsSourceUpstreamSpec(StrictModel):
             raise ValueError(f"Invalid security_patch_boundary filename: {v!r}")
         return v
 
+    @field_validator("expected_skipped_debian_patches", "expected_security_patches")
+    @classmethod
+    def validate_patch_lists(cls, patches: list[str]) -> list[str]:
+        _validate_unique_list(patches, "Freexian ELTS patch list")
+        for p in patches:
+            if (
+                not p
+                or p.startswith("/")
+                or "\\" in p
+                or ".." in p.split("/")
+                or any(ch.isspace() for ch in p)
+                or not re.match(r"^[A-Za-z0-9._/-]+\.patch$", p)
+            ):
+                raise ValueError(f"Invalid Freexian ELTS patch path in allowlist: {p!r}")
+        return patches
+
     @field_validator("recent_elas")
     @classmethod
     def validate_elas(cls, elas: list[str]) -> list[str]:
@@ -1720,10 +1747,10 @@ class FreexianEltsSourceUpstreamSpec(StrictModel):
                 raise ValueError(f"Invalid ELA identifier: {ela!r}")
         return elas
 
-    @field_validator("explicit_cve_ids")
+    @field_validator("explicit_cve_ids", "known_open_cves")
     @classmethod
     def validate_cves(cls, ids: list[str]) -> list[str]:
-        _validate_unique_list(ids, "explicit_cve_ids")
+        _validate_unique_list(ids, "CVE list")
         for cid in ids:
             if not CVE_ID_RE.match(cid):
                 raise ValueError(f"Invalid CVE identifier: {cid!r}")
@@ -1747,6 +1774,20 @@ class FreexianEltsSourceUpstreamSpec(StrictModel):
                 f"upstream.post_eol_cve_count ({self.post_eol_cve_count}) must equal "
                 f"len(explicit_cve_ids) ({len(self.explicit_cve_ids)}) for honest CVE reporting"
             )
+        if self.security_patch_boundary in self.expected_skipped_debian_patches:
+            raise ValueError(
+                "security_patch_boundary must not also appear in expected_skipped_debian_patches"
+            )
+        if self.security_patch_boundary in self.expected_security_patches:
+            raise ValueError(
+                "security_patch_boundary must not also appear in expected_security_patches"
+            )
+        overlap_patches = set(self.expected_skipped_debian_patches) & set(self.expected_security_patches)
+        if overlap_patches:
+            raise ValueError(f"Overlapping skipped and security patch lists: {sorted(overlap_patches)}")
+        overlap_cves = set(self.explicit_cve_ids) & set(self.known_open_cves)
+        if overlap_cves:
+            raise ValueError(f"CVE cannot be in both explicit_cve_ids and known_open_cves: {sorted(overlap_cves)}")
         return self
 
 
