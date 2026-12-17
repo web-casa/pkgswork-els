@@ -23,15 +23,24 @@ def run_cmd(
     merged_env = os.environ.copy()
     if env:
         merged_env.update(env)
-    proc = subprocess.run(
-        cmd,
-        cwd=str(cwd) if cwd else None,
-        input=input_text,
-        text=True,
-        capture_output=True,
-        timeout=timeout,
-        env=merged_env,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            input=input_text,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+            env=merged_env,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out_tail = (exc.stdout or "")[-4000:] if isinstance(exc.stdout, str) else (exc.stdout or b"").decode("utf-8", errors="replace")[-4000:]
+        err_tail = (exc.stderr or "")[-4000:] if isinstance(exc.stderr, str) else (exc.stderr or b"").decode("utf-8", errors="replace")[-4000:]
+        raise AssertionError(
+            f"Command timed out after {timeout}s: {' '.join(cmd)}\n"
+            f"--- STDOUT (tail) ---\n{out_tail}\n"
+            f"--- STDERR (tail) ---\n{err_tail}"
+        ) from exc
     if check and proc.returncode != 0:
         raise AssertionError(
             f"Command failed (rc={proc.returncode}): {' '.join(cmd)}\n"

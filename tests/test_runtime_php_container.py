@@ -177,21 +177,25 @@ def test_g2_full_extensions_pecl_single_openssl3_abi_and_tls(
     build_dir.mkdir()
 
     if recipe.is_almalinux():
-        # PHP 5.6 on AlmaLinux 8 minimal (OpenSSL 1.1.1k, microdnf, legacy mysql/mysqli/pdo_mysql/gd/zip/soap/opcache + pecl redis-4.3.0)
+        # PHP 5.6 on AlmaLinux 8 minimal (OpenSSL 1.1.1k, microdnf via official CDN, legacy extensions + offline pecl redis-4.3.0)
         (build_dir / "Dockerfile").write_text(
             f"""FROM {img}
 RUN set -eux; \\
+    sed -i 's/^mirrorlist=/#mirrorlist=/; s|^# *baseurl=https://repo.almalinux.org|baseurl=https://repo.almalinux.org|' /etc/yum.repos.d/almalinux*.repo; \\
     microdnf install -y --setopt=install_weak_deps=0 --nodocs \\
       freetype-devel libjpeg-turbo-devel libpng-devel; \\
     docker-php-ext-configure gd --with-freetype-dir=/usr --with-jpeg-dir=/usr; \\
     docker-php-ext-install -j"$(nproc)" mysql mysqli pdo_mysql gd zip soap opcache; \\
-    pecl install redis-4.3.0 < /dev/null; \\
+    curl --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 60 --retry 4 -fsSL \\
+      https://pecl.php.net/get/redis-4.3.0.tgz -o /tmp/redis-4.3.0.tgz; \\
+    pecl install --offline /tmp/redis-4.3.0.tgz < /dev/null; \\
+    rm -f /tmp/redis-4.3.0.tgz; \\
     docker-php-ext-enable redis; \\
     microdnf clean all
 """,
             encoding="utf-8",
         )
-        run_cmd(["docker", "build", "-t", child_tag, "."], cwd=build_dir, timeout=600)
+        run_cmd(["docker", "build", "--progress=plain", "-t", child_tag, "."], cwd=build_dir, timeout=600)
 
         abi_res = run_cmd(
             [
