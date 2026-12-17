@@ -1370,7 +1370,7 @@ jobs:
   sign-and-attest:
     name: Approve, Sign & Attest (${{ matrix.series_id }})
     needs: [plan, assemble-candidate, verify-amd64-candidate, verify-arm64-candidate]
-    if: always() && needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.assemble-candidate.result == 'success' && needs.verify-amd64-candidate.result == 'success' && (needs.verify-arm64-candidate.result == 'success' || needs.verify-arm64-candidate.result == 'skipped')
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.assemble-candidate.result == 'success' && needs.verify-amd64-candidate.result == 'success' && (needs.verify-arm64-candidate.result == 'success' || needs.verify-arm64-candidate.result == 'skipped')
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.series_matrix) }}
@@ -1581,7 +1581,7 @@ jobs:
   publish-assets:
     name: Publish Release & Promote Tags (${{ matrix.series_id }})
     needs: [plan, assemble-candidate, sign-and-attest]
-    if: needs.plan.outputs.has_work == 'true'
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.assemble-candidate.result == 'success' && needs.sign-and-attest.result == 'success'
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.series_matrix) }}
@@ -2038,7 +2038,7 @@ jobs:
   cleanup-candidates:
     name: Clean Up Temporary Candidate Tags
     needs: [plan, assemble-candidate, verify-amd64-candidate, verify-arm64-candidate, sign-and-attest, publish-assets]
-    if: always() && needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.assemble-candidate.result == 'success' && needs.verify-amd64-candidate.result == 'success' && (needs.verify-arm64-candidate.result == 'success' || needs.verify-arm64-candidate.result == 'skipped') && needs.sign-and-attest.result == 'success' && needs.publish-assets.result == 'success'
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.has_work == 'true' && needs.assemble-candidate.result == 'success' && needs.verify-amd64-candidate.result == 'success' && (needs.verify-arm64-candidate.result == 'success' || needs.verify-arm64-candidate.result == 'skipped') && needs.sign-and-attest.result == 'success' && needs.publish-assets.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
